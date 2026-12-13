@@ -14,3 +14,86 @@ From the workspace root, after an empty clone and git fetch --all --tags
 | npm.cmd run build | ENOENT package.json, Windows exit -4058 |
 
 These are absence checks. No pre-existing regression suite failed. Future gates require file-backed SQLite, independent connections, persisted assertions, failure injection and an explicit count of passed, skipped and failed tests. Test fixtures must never be activated as production engines.
+
+## Foundation run on 14 December 2026
+
+The following PowerShell commands were executed from the repository root. The test runner uses individual temporary files outside the checkout. The installation uses uv 0.13.15 with the runtime and lockfile from commit 747256f.
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
+$env:UV_LINK_MODE = 'copy'
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+uv sync --locked
+uv run --locked python -c "import sys,sqlite3; print(sys.version,sqlite3.sqlite_version)"
+uv run --locked ruff check backend migrations tests
+uv run --locked ruff format --check backend migrations tests
+uv run --locked pytest -q --tb=short
+```
+
+Result on Windows with Python 3.13.18, SQLite 3.55.0 and pytest 9.2.0 was **55 passed, 0 failed, 0 skipped in 12.79 seconds**. Ruff lint passed and all 28 Python files passed formatting. Counts by file are 29 API, 7 storage, 10 worker, 4 advisory, 4 boundary and 1 live server.
+
+Repeating `uv run --locked pytest -q --tb=short` after the documentation update passed all 55 again in 9.93 seconds. Local checks also verified the relative links, named test references, SOS example, PowerShell syntax and all 28 unique failure IDs with 11 fields each.
+
+## Mandatory evidence
+
+Test names below are pytest functions under tests/. Each passed in the full run. Database assertions reopen a connection rather than inspecting an in-memory mock. A real Uvicorn server binds an ephemeral loopback port in test_live.py.
+
+| Gate | Test | Observed evidence |
+| --- | --- | --- |
+| 1 Startup | test_uvicorn_loopback, test_startup_and_openapi | Live GET health, five OpenAPI paths, 202 and persisted SOS plus job |
+| 2 Upgrade | test_existing_upgrade | Populated 0001 with membership, report and job preserved through 0002 and second upgrade |
+| 3 Foreign keys | test_connections_and_fk | Two independent connections, four PRAGMAs each, both reject orphan rows |
+| 4 Duplicate ID | test_append_only_and_duplicate, test_replay_and_conflict | Direct duplicate and replacement rejected, API replay returns original job, changed text conflicts |
+| 5 Rollback | test_seed_and_rollback | Forced exception after user update preserves active status |
+| 6 Commit failure | test_commit_refusal | Deferred SQLite FK fails at actual COMMIT, 503, zero reports/jobs/audits, retry succeeds |
+| 7 Intelligence failure | test_failure_and_backoff | Unchanged report survives retries and exhaustion |
+| 8 Atomic intake | test_job_insert_failure_rolls_back_sos | Trigger aborts job insertion, all three tables remain empty |
+| 9 Process restart | test_restart_subprocess | Submitting process exits abruptly after 202, independent worker CLI completes the persisted job |
+| 10 Lease recovery | test_expired_fence, test_expired_last_attempt | Expired job reclaimed with higher fence, exhausted crash enters review |
+| 11 Stale worker | test_expired_fence, test_group_change_supersedes_input | Old owner cannot fail or complete reclaimed work, regrouped result refused |
+| 12 Atomic completion | test_completion_atomicity | Late assessment failure rolls back job, analysis and incident version, retry commits once |
+| 13 Two workers | test_two_workers | Barrier releases two engines, one analysis and completion audit, independent write succeeds during computation |
+| 14 Lock handling | test_lock_contention | External reserved writer produces bounded 503 database_busy with Retry-After and clean replay |
+| 15 Missing location | test_unknown_location_and_clock, test_real_zero_is_preserved | Null remains null, actual (0,0) and accuracy preserved |
+| 16 Device clock | test_unknown_location_and_clock | Future then past times flagged, client offset retained, receipt order unaffected |
+| 17 Disaster isolation | test_authorization_and_scope | Missing membership blocked, cross-scope FK fails, same event in authorized second scope remains separate |
+| 18 Repeated seed | test_seed_and_rollback | One user, membership and disaster, mismatched token refused |
+| 19 Recovery | test_backup_restore_live_wal | Active old reader, committed WAL pages, verified separate restoration and overwrite refusal |
+| 20 Dependency health | test_missing_database_and_schema, test_engine_outage_does_not_block | Liveness independent, missing DB, old revision and missing column detected, engine failure permits intake |
+| 21 Privacy | test_no_sensitive_logs, test_review_is_scoped_and_redacted | Tested tokens, address, medical text, validation inputs, diagnostic and key markers absent |
+
+Additional coverage includes strict SOS validation, real zero coordinates, request deadlines, CORS, operation and actor checks, concurrent retries, grouping correction, append-only history, integer stock constraints, query plan selection and fixture-only engine boundaries. The full run does not establish frontend interoperability, real inference quality, production key safety, high-load throughput, power-loss behavior or recovery from hardware loss.
+
+## CLI migration and recovery drill
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
+$env:UV_LINK_MODE = 'copy'
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$dir = Join-Path $env:TEMP ("resilinet-check-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $dir | Out-Null
+$env:RESILINET_DB_PATH = Join-Path $dir 'fresh.sqlite3'
+$env:RESILINET_DEMO_TOKEN = [guid]::NewGuid().ToString('N')
+uv run --locked alembic upgrade head
+uv run --locked alembic current
+uv run --locked alembic check
+uv run --locked python -m backend.maintenance seed
+uv run --locked python -m backend.maintenance seed
+Remove-Item Env:RESILINET_DEMO_TOKEN
+uv run --locked python -m backend.maintenance backup "$dir/backup.sqlite3"
+uv run --locked python -m backend.maintenance restore "$dir/backup.sqlite3" "$dir/restored.sqlite3"
+$env:RESILINET_DB_PATH = Join-Path $dir 'restored.sqlite3'
+uv run --locked python -m backend.maintenance review cd5601cb-79ba-4cc4-91c0-7dcaeeee0001
+uv run --locked python -c "from backend.persistence.db import Session, Settings, database, ready; from sqlalchemy import text; s=Session(database(Settings())); print(ready(s),s.scalar(text('select count(*) from memberships'))); assert ready(s)=='ready' and s.scalar(text('select count(*) from memberships'))==1; s.close()"
+uv run --locked python -c "from backend.main import app; print([(k,list(v)) for k,v in app.openapi()['paths'].items()])"
+```
+
+The commands returned success. Fresh migration reported 0002 at head with no upgrade operations detected. Both seed calls selected the same demo operation. The restored database reported ready and one membership. No failed demo jobs were present. The generated schema exposed three GET, one POST and one PUT paths.
+
+## Intermediate failures and repairs
+
+- The initial storage run (`uv run pytest -q tests/test_storage.py --tb=short`) had 6 pass and 1 fail. The first test connection held its transaction after the expected FK error. Rolling back before the next writer fixed the test. The isolated rerun passed 7/7. The locked database behavior is covered independently.
+- Starlette warned about the legacy httpx test client. The development lock now uses its supported httpx2 client. Ruff flagged a constructed default probe and import hygiene. These were corrected before the full run.
+- During development, the API subset passed 27 tests, worker subset 10, and the first combined run passed 47 after timestamp and live-server additions. Advisory and boundary subsets then passed 4 each. Final counts above supersede the subsets.
