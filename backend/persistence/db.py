@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from backend.config import Settings
-from backend.persistence import v1, v2
+from backend.persistence import v1, v2, v3
 
-HEAD = "0002"
-TABLES = v1.TABLES + v2.TABLES
+HEAD = "0003"
+TABLES = v1.TABLES + v2.TABLES + v3.TABLES
 
 
 def now() -> datetime:
@@ -35,7 +35,9 @@ def database(settings: Settings, *, create: bool = False) -> Engine:
             (3, 50, 7) <= version < (3, 51) or (3, 44, 6) <= version < (3, 45)
         ):
             raise sqlite3.OperationalError("SQLite WAL update required")
-        mode = "rwc" if create else "rw"
+        if create and not path.exists():
+            path.touch(mode=0o600, exist_ok=True)
+        mode = "rw"
         return sqlite3.connect(
             f"{path.as_uri()}?mode={mode}",
             uri=True,

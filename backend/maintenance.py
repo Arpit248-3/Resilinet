@@ -1,33 +1,34 @@
 """Explicit local seed, online backup and isolated restore operations."""
 
 import argparse
-import hashlib
 import json
 import os
 import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, select
 from sqlalchemy.dialects.sqlite import insert
 
-from backend.config import Settings, local_path
+from backend.config import DEMO_USER, Settings, local_path
 from backend.persistence.db import database, now, stamp, write
 from backend.persistence.v1 import disasters, jobs, memberships, users
+from backend.persistence.v3 import capabilities, credentials, sessions
+from backend.security import hasher, verify_password
 
 DEMO_DISASTER = "cd5601cb-79ba-4cc4-91c0-7dcaeeee0001"
-DEMO_USER = "cd5601cb-79ba-4cc4-91c0-7dcaeeee0002"
-
-
-def digest(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def seed(engine: Engine, token: str):
     if not (32 <= len(token) <= 256 and token.isascii() and token.isalnum()):
         raise ValueError("Set RESILINET_DEMO_TOKEN to 32–256 random ASCII letters/digits")
+    with engine.connect() as conn:
+        previous = conn.scalar(select(credentials.c.password_hash).filter_by(user_id=DEMO_USER))
+    if previous and not verify_password(previous, token):
+        raise ValueError("Demo user exists with another credential")
+    encoded = previous or hasher.hash(token)
     with write(engine) as session:
         session.execute(
             insert(disasters)
@@ -41,13 +42,19 @@ def seed(engine: Engine, token: str):
         )
         session.execute(
             insert(users)
-            .values(user_id=DEMO_USER, token_hash=digest(token), status="active")
+            .values(user_id=DEMO_USER, token_hash=uuid4().hex + uuid4().hex, status="active")
             .on_conflict_do_nothing(index_elements=["user_id"])
         )
-        if session.scalar(select(users.c.token_hash).where(users.c.user_id == DEMO_USER)) != digest(
-            token
+        session.execute(
+            insert(credentials)
+            .values(user_id=DEMO_USER, username="demo", password_hash=encoded)
+            .on_conflict_do_nothing(index_elements=["user_id"])
+        )
+        if (
+            session.scalar(select(credentials.c.password_hash).filter_by(user_id=DEMO_USER))
+            != encoded
         ):
-            raise ValueError("Demo user exists with another credential")
+            raise ValueError("Concurrent seed conflict")
         session.execute(
             insert(memberships)
             .values(disaster_id=DEMO_DISASTER, user_id=DEMO_USER, role="operator", status="active")
@@ -104,6 +111,10 @@ def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("seed")
+    sub.add_parser("prune-access")
+    setup = sub.add_parser("bootstrap")
+    setup.add_argument("disaster_id", type=UUID)
+    setup.add_argument("username")
     sub.add_parser("review").add_argument("disaster_id", type=UUID)
     sub.add_parser("backup").add_argument("target", type=Path)
     restore = sub.add_parser("restore")
@@ -111,7 +122,30 @@ def main():
     restore.add_argument("target", type=Path)
     args = parser.parse_args()
     settings = Settings()
-    if args.command == "seed":
+    if args.command == "prune-access":
+        with write(database(settings)) as s:
+            cutoff = stamp(now())
+            for table in (sessions, capabilities):
+                s.execute(table.delete().where(table.c.expires_at <= cutoff))
+    elif args.command == "bootstrap":
+        from pydantic import ValidationError
+
+        from backend.accounts import bootstrap
+        from backend.errors import Problem
+
+        try:
+            result = bootstrap(
+                database(settings),
+                str(args.disaster_id),
+                args.username,
+                os.environ.get("RESILINET_BOOTSTRAP_PASSWORD", ""),
+            )
+        except (ValidationError, Problem):
+            parser.error("Invalid bootstrap input or existing administrator")
+        print("Created administrator", result["entity_id"])
+    elif args.command == "seed":
+        if settings.environment == "production":
+            parser.error("Demo seed disabled in production")
         seed(database(settings), os.getenv("RESILINET_DEMO_TOKEN", ""))
         print(f"Demo operation {DEMO_DISASTER}")
     elif args.command == "review":

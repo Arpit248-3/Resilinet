@@ -6,7 +6,7 @@ No teammate refs were available at discovery. Fetch before integrating. If a sep
 
 ## First local run on Windows
 
-Run in PowerShell at the repository root. The example creates a fresh development path outside the OneDrive checkout. Keep the chosen path if restarting. The .env.example file documents environment values. Settings read the process environment. Never commit local tokens or databases.
+Read [security and permissions](SECURITY.md) and the [frontend protocol](INTEGRATION_CONTRACTS.md) first. Run in PowerShell at the repository root. The example creates a fresh development path outside the OneDrive checkout. Keep the chosen path if restarting. The .env.example file documents environment values. Settings read the process environment. Never commit local tokens or databases.
 
 ```powershell
 $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
@@ -20,12 +20,24 @@ uv run --locked alembic current
 uv run --locked alembic check
 $env:RESILINET_DEMO_TOKEN = uv run --locked python -c "import secrets; print(secrets.token_hex(32))"
 uv run --locked python -m backend.maintenance seed
-$headers = @{Authorization = "Bearer $env:RESILINET_DEMO_TOKEN"}
+$demoPassword = $env:RESILINET_DEMO_TOKEN
 Remove-Item Env:RESILINET_DEMO_TOKEN
 uv run --locked uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-access-log --timeout-keep-alive 5
 ```
 
-Seeding creates a synthetic operator with disaster ID cd5601cb-79ba-4cc4-91c0-7dcaeeee0001. Repeating with the same secret is safe. A changed token fails and leaves the original credential intact. Keep a protected copy of the token if needed across sessions. The example keeps it in the shell's headers variable. Never print headers in logs or use a demo credential for live users. Use a separate authenticated client with the [v1 body](INTEGRATION_CONTRACTS.md). Liveness and readiness probes require no credential.
+Seeding creates a synthetic demo coordinator with disaster ID cd5601cb-79ba-4cc4-91c0-7dcaeeee0001. Repeating with the same setup secret is safe. A changed secret fails. The seed environment variable is now a password for username demo. It is never valid as a bearer. Retain it only in protected local storage. The example keeps it in the shell's demoPassword variable. Clear that variable when finished. The server runs in the foreground. Guests can submit the [v1 example](INTEGRATION_CONTRACTS.md) directly. For privileged actions, sign in with POST /api/auth/login from a separate trusted client. Never print access headers. Production blocks the demo account.
+
+### Administrator setup
+
+After migration, an OS-authorized maintainer can initialize an operation and its first administrator. Use a previously chosen UUID and inject a 15–256 character RESILINET_BOOTSTRAP_PASSWORD from protected storage into the maintenance process only. The command refuses an existing administrator. Use the same database and configuration as the server.
+
+```powershell
+uv run --locked python -m backend.maintenance bootstrap cd5601cb-79ba-4cc4-91c0-7dcaeeee0001 local-admin
+Remove-Item Env:RESILINET_BOOTSTRAP_PASSWORD
+uv run --locked python -m backend.maintenance prune-access
+```
+
+Use POST /users and PUT /members/{user_id} under the disaster prefix to provision operational accounts. An administrator has no implicit warehouse or delivery access. Rotate setup passwords with PUT /api/auth/password. Schedule prune-access locally to remove expired guest and session hashes. It never deletes emergency evidence.
 
 Use GET /api/health/live for process checks and GET /api/health/ready for traffic decisions. The default response is degraded with ready true on a migrated disk. Injectable probes must be fast local indicators. There is no live engine heartbeat. A timeout may leave a synchronous transaction finishing in its worker thread. Retry with the identical original ID and content. Do the same after disconnect or 503, with bounded backoff. Keep 409 conflicts for review.
 
@@ -56,10 +68,10 @@ uv run --locked alembic current
 uv run --locked python -c "from backend.persistence.db import Session, Settings, database, ready; from sqlalchemy import text; s=Session(database(Settings())); print(ready(s)); print({t:s.scalar(text('SELECT count(*) FROM '+t)) for t in ('reports','jobs','audit_events','memberships')}); s.close()"
 ```
 
-Check exit codes after each command. Discard any incomplete destination after interruption. Compare expected IDs, counts and job states at snapshot time in a restricted environment. The automated drill compares all report, job, user and audit rows with a live reader pinning WAL pages. Keep the original untouched. For an actual cutover, stop writers, reconcile any later events, verify the replacement's migration level, then switch every process together. Do not process live and restored copies simultaneously.
+Check exit codes after each command. Discard any incomplete destination after interruption. Compare expected IDs, counts and job states at snapshot time in a restricted environment. The automated drill compares all report, job, user and audit rows with a live reader pinning WAL pages. Keep the original untouched. For an actual cutover, stop writers, reconcile any later events, verify the replacement's migration level, rotate session signing keys, address any restored guest capabilities under the incident response policy, then switch every process together. Do not process live and restored copies simultaneously.
 
 A same-disk rehearsal protects against neither disk loss nor an infrastructure failure. Encrypt snapshots, transfer verified copies to independent durable storage, restrict access and schedule restore drills. Configure retention and recovery objectives with operators. Use a persistent local volume with reliable flush semantics. Temporary storage, network shares and sync folders are unsuitable. A process restart test cannot simulate power loss.
 
 ## Deployment work still required
 
-Provision production identity, credential lifecycle, TLS, explicit deployment CORS origins, ingress size/time limits, rate limiting, storage encryption, access control, monitoring and off-host recovery. Disable raw proxy/access logging of request bodies, query strings and credentials. Keep signing private keys outside database and application logs. Signing, route decisions, frontend synchronization and the real algorithm integrations remain open.
+Configure production secrets and HTTPS origins, actual TLS termination, trusted forwarding, shared ingress quotas, encrypted storage, restricted ACLs, monitoring and off-host recovery. Test credential provisioning and review staffing in the target deployment. Disable raw proxy/access logging of request bodies, query strings and credentials. Keep signing private keys outside database and application logs. Signing, route decisions, frontend synchronization and the real algorithm integrations remain open.

@@ -4,15 +4,15 @@
 
 | From | Event and guard | Committed effect |
 | --- | --- | --- |
-| Unseen | Valid v1 SOS, active scoped actor | Original, pending job and audit in one commit, 202 |
-| Accepted | Same actor and normalized event | Original acknowledgement identifiers and receipt time, 200 duplicate |
+| Unseen | Valid v1 SOS, active operation, guest or scoped account | Original, pending job and audit in one commit, 202 |
+| Accepted | Same author or guest capability and normalized event | Original acknowledgement identifiers and receipt time, 200 duplicate |
 | Accepted | Different author or content | 409 conflict, no changes |
 | Any | Validation, authorization or commit fails | No success. Roll back failed transaction. Retry uncertain outcomes under the same ID |
 | Ungrouped, link version 0 | Operator submits expected_version 0 and an explicit incident UUID | Create an open group only when create_incident is true, otherwise require an existing open group |
 | Linked or previously unlinked | Operator supplies current expected_version and a changed target | Append link at version +1. Null unlinks. Advance affected incident versions and queue a new input |
 | Any link | Identical change_id, author and input | Return prior result without reapplying it. Conflicting reuse or stale expected_version returns 409 |
 
-New SOS events do not create incidents. Multiple reports may share one incident. Superseding a link preserves every original and prior assessment. A delivery observation must follow the same preservation principle in a later stage.
+New SOS events do not create incidents. Multiple reports may share one incident. Superseding a link preserves every original and prior assessment. Delivery observations also preserve the submitted evidence.
 
 ## Processing
 
@@ -30,9 +30,17 @@ New SOS events do not create incidents. Multiple reports may share one incident.
 
 The worker reads the clock after obtaining the writer lock. The claim commits before analysis. Completion conditionally updates the row matching scope, job ID, event ID, input version, processing state, worker, fence and a strictly live lease. It checks the current link in that same transaction. If any later insert fails, the completion and related updates roll back. Retry delay is sampled uniformly from half to all of min(300, 2^attempt_count) seconds. Defaults are five attempts and a 60-second lease. A stopped worker needs another process to poll. There is no heartbeat. An overlong computation may run twice. Adapters must be side-effect-free.
 
+## Sessions, grants and evidence
+
+- Registration-free guest intake stores a scoped secret digest atomically. Private access expires 30 days later. Losing or expiring the capability leaves the report and its job intact.
+- Login verifies Argon2id then rechecks the active identity and credential hash under lock before creating a session. Valid signed sessions expire or move to revoked at logout. A permission or password change revokes the user's outstanding sessions. Inactive members have no operational permissions after login.
+- A command with a fresh request_id and current expected_version executes and records its result with the audit event. Same-author exact replay recovers the result. Authorization is rechecked before replay. Changed identity, action, target or content conflicts.
+- Active owner evidence enters submitted. Former matched ownership, stale version, changed assignment state and coordinator-assisted recovery enter needs_review. Unauthenticated or unrecognized submissions stay queued on the client. No implicit stock or verification changes occur.
+- A separate coordinator records one verified_evidence or rejected decision with a reason code. Neither state represents final physical delivery. Reassignment appends the old owner and previous version. This permits prior-owner evidence review without granting access to current task details.
+
 ## Later operational gates
 
-These are proposed transitions only. No route, assignment, inventory or receipt operations are exposed.
+The current API supports reassignment, stock receipts and approval of a current proposal. The following execution and dispatch gates remain planned.
 
 - Allocation goes from proposed to approved or rejected, then approved to executed or cancelled. Require authorization and current versions. Recheck availability in the execution transaction.
 - Hazard state changes invalidate old route versions. Blocked, stale and unknown routes cannot authorize dispatch. Assignment goes from planned to dispatched to completed, or to cancelled by an authorized action.

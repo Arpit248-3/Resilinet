@@ -1,10 +1,9 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
@@ -15,34 +14,49 @@ from backend.errors import Problem, error
 from backend.http import Limits
 from backend.integrations import Probes, component
 from backend.persistence.db import database, ready
-from backend.schemas import SOS, Ack, ErrorResponse, GroupChange, GroupResult, Health
+from backend.router import errors, router
+from backend.schemas import SOS, Ack, GroupChange, GroupResult, Health, PrivateStatus
+from backend.security import OptionalIdentity, Required, digest
+from backend.throttle import Limiter
 
-bearer = HTTPBearer(auto_error=False)
+Capability = Annotated[
+    str | None,
+    Header(
+        alias="X-Report-Capability",
+        min_length=64,
+        max_length=64,
+        pattern="^[a-f0-9]{64}$",
+        description="Private 32 random bytes in lowercase hex for one guest report. Never put in URLs.",
+    ),
+]
 
 
-def credential(value: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> str:
-    if not value or len(value.credentials) > 256:
-        raise Problem(401, "unauthorized")
-    return value.credentials
-
-
-Token = Annotated[str, Depends(credential)]
-errors = {
-    status: {"model": ErrorResponse} for status in (401, 403, 404, 409, 413, 422, 500, 503, 504)
-}
+def validate_capability(request, identity, secret):
+    if len(request.headers.getlist("X-Report-Capability")) > 1 or (
+        secret and (identity or len(set(secret)) < 8)
+    ):
+        raise Problem(422, "invalid_request")
 
 
 def create_app(settings: Settings | None = None, probes: Probes | None = None) -> FastAPI:
     settings = settings or Settings()
     probes = probes or Probes()
     engine = database(settings)
-    api = FastAPI(title="ResiliNet", version="1.0.0")
+    api = FastAPI(
+        title="ResiliNet",
+        version="1.1.0",
+        docs_url=None if settings.environment == "production" else "/docs",
+        redoc_url=None,
+    )
+    api.include_router(router)
+    api.state.settings = settings
+    api.state.limiter = Limiter()
     api.state.engine = engine
-    api.add_middleware(Limits, settings=settings)
+    api.add_middleware(Limits, settings=settings, limiter=api.state.limiter)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Report-Capability", "X-Client-Id"],
         allow_methods=["GET", "POST", "PUT"],
         expose_headers=["X-Correlation-ID", "Retry-After"],
     )
@@ -90,32 +104,76 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     @api.post(
         "/api/disasters/{disaster_id}/sos",
         status_code=202,
+        response_model_exclude_none=True,
+        openapi_extra={"security": [{}]},
         responses={**errors, 200: {"model": Ack, "description": "Identical replay"}},
     )
     def sos(
-        disaster_id: UUID, item: SOS, token: Token, request: Request, response: Response
+        disaster_id: UUID,
+        item: SOS,
+        identity: OptionalIdentity,
+        request: Request,
+        response: Response,
+        secret: Capability = None,
+        client_id: Annotated[UUID | None, Header(alias="X-Client-Id")] = None,
     ) -> Ack:
+        """Submit with no account, or as the authenticated reporter. Invalid credentials never downgrade to guest."""
+        validate_capability(request, identity, secret)
+        limit = api.state.limiter
+        if not identity:
+            signal = (
+                str(client_id) if client_id else digest(secret) if secret else str(item.event_id)
+            )
+            limit.check("guest", str(disaster_id) + signal, settings.guest_limit)
+        limit.check("sos", str(disaster_id), settings.operation_limit)
         ack = service.ingest(
-            engine, settings, str(disaster_id), token, item, request.state.correlation_id
+            engine, settings, str(disaster_id), identity, item, request.state.correlation_id, secret
         )
         if ack.status == "duplicate":
             response.status_code = 200
         return ack
 
+    @api.get(
+        "/api/disasters/{disaster_id}/reports/{event_id}/status",
+        responses=errors,
+        openapi_extra={"security": [{"ReportCapability": []}]},
+    )
+    def status(
+        disaster_id: UUID,
+        event_id: UUID,
+        identity: OptionalIdentity,
+        request: Request,
+        secret: Capability = None,
+    ) -> PrivateStatus:
+        validate_capability(request, identity, secret)
+        return service.private_status(engine, str(disaster_id), str(event_id), identity, secret)
+
     @api.put("/api/disasters/{disaster_id}/reports/{event_id}/incident", responses=errors)
     def group(
-        disaster_id: UUID, event_id: UUID, item: GroupChange, token: Token, request: Request
+        disaster_id: UUID, event_id: UUID, item: GroupChange, identity: Required, request: Request
     ) -> GroupResult:
         return service.regroup(
             engine,
             settings,
             str(disaster_id),
             str(event_id),
-            token,
+            identity,
             item,
             request.state.correlation_id,
         )
 
+    generate = api.openapi
+
+    def schema():
+        doc = generate()
+        doc["components"]["securitySchemes"]["ReportCapability"] = {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-Report-Capability",
+        }
+        return doc
+
+    api.openapi = schema
     return api
 
 

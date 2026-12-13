@@ -7,7 +7,7 @@ from backend.config import Settings
 from backend.main import create_app
 from backend.maintenance import seed
 from backend.persistence.db import database
-from tests.support import HEADERS, PATH, TOKEN, migrate
+from tests.support import PATH, TOKEN, login_as, migrate
 
 
 @pytest.fixture
@@ -32,7 +32,8 @@ def engine(settings):
 
 @pytest.fixture
 def client(settings, engine):
-    with TestClient(create_app(settings), headers=HEADERS) as client:
+    with TestClient(create_app(settings)) as client:
+        client.headers.update(login_as(client))
         yield client
 
 

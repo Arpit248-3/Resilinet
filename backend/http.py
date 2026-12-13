@@ -11,11 +11,13 @@ from backend.config import Settings
 from backend.errors import Problem, error
 from backend.logs import record
 from backend.persistence.db import locked
+from backend.throttle import Limiter
 
 
 class Limits:
-    def __init__(self, app: ASGIApp, settings: Settings):
+    def __init__(self, app: ASGIApp, settings: Settings, limiter: Limiter | None = None):
         self.app, self.settings = app, settings
+        self.limiter = limiter or Limiter()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
@@ -31,10 +33,23 @@ class Limits:
                 message.setdefault("headers", []).append(
                     (b"x-correlation-id", str(correlation).encode())
                 )
+                message["headers"].extend(
+                    [
+                        (b"cache-control", b"no-store"),
+                        (b"referrer-policy", b"no-referrer"),
+                        (b"x-content-type-options", b"nosniff"),
+                    ]
+                )
+                if self.settings.environment == "production" and scope.get("scheme") == "https":
+                    message["headers"].append((b"strict-transport-security", b"max-age=31536000"))
                 record("request", correlation, status=message["status"])
             await send(message)
 
         async def execute():
+            if self.settings.environment == "production" and scope.get("scheme") != "https":
+                raise Problem(400, "https_required")
+            if scope.get("path") != "/api/health/live":
+                self.limiter.check("global", "api", self.settings.global_limit)
             body = bytearray()
             while True:
                 chunk = await receive()

@@ -8,7 +8,7 @@ Tracked files, nested instructions, server, database, migrations, services, fron
 
 No supported runtime or dependency manager was declared. Baseline tools included Python 3.11.9 with SQLite 3.45.1, Node 24.14.0, npm 11.9.0 and uv 0.13.15. Nothing could be installed from repository manifests. See [recorded checks](TEST_MATRIX.md). New backend target is uv with Python 3.13 and patched SQLite. Frontend runtime belongs to Arpit.
 
-## Foundation verified on 14 December 2026
+## Historical foundation verified on 14 December 2026
 
 Branch `himanshu/backend-integration` starts at discovery commit `fd35908`. The verified foundation is `747256f`. Use `git log -1 --oneline` for the current documentation tip. The clone's local Git author uses the authenticated HimanshuMankotia account and its GitHub no-reply address. No global Git identity was changed.
 
@@ -21,6 +21,21 @@ Branch `himanshu/backend-integration` starts at discovery commit `fd35908`. The 
 | Processing | Single-report worker, conditional completion, retries, leases, review command, grouping history and per-source assessment versions | No real engine, cross-report synthesis, fleet monitoring, automatic worker supervision or review resolution UI |
 | Operations | Schema and selected boundary validation for stock, zones, allocations, assignments, hazards, routes, deliveries, public keys and receipts | No approval, dispatch, stock movement, delivery, signature or verification workflows |
 
-All 55 [regressions](TEST_MATRIX.md) passed, including all 21 mandatory cases. See [failure matrix](FAILURE_MODE_MATRIX.md) for scope and evidence. No production DB was inspected or changed. No remote delivery has occurred. The local test server shuts down after verification.
+All 55 foundation [regressions](TEST_MATRIX.md) passed, including all 21 mandatory cases. See [failure matrix](FAILURE_MODE_MATRIX.md) for scope and evidence. No production DB was inspected or changed. No remote delivery has occurred. The local test server shuts down after verification.
 
 The real frontend and all six decision interfaces are absent. Tests use synthetic data and explicit callables. Default health is degraded with intake ready after migration. Pending work waits for an adapter. Never use the test adapter against real reports.
+
+## Current security stage
+
+Starting at 474e64e, the existing foundation passed 55/55 tests before changes. No upstream branches or client implementation were available. The security update retains v1 event payloads and migrates forward to 0003, with 34 application tables and 22 OpenAPI paths. The previous static bearer is retired. See [integration notes](INTEGRATION_CONTRACTS.md), [permissions](SECURITY.md) and [local setup](HANDOFF.md).
+
+| Implemented | Remaining boundary |
+| --- | --- |
+| Registration-free guest SOS, hashed report capabilities and private status | Offline client must protect a per-event secret to recover from lost acknowledgements |
+| Argon2id passwords, signed short-lived sessions, revocation, password changes and active scoped grants | No refresh flow or external identity provider. Reauthenticate after expiry |
+| Restricted record views and bulk assignment lookup, coarse public dashboard | No unfiltered export, medical detail view or general search API |
+| Permission-gated stock receipts, proposal approval, assignment changes and audit | No reservation, execution or dispatch automation |
+| Offline evidence capture, stale-owner review, coordinator-assisted recovery and independent verification | No automatic stock deduction, physical delivery validation, receipt issuance or Ed25519 processing |
+| In-process limits, production key and HTTPS checks, cache prevention and expired-access cleanup | TLS termination, shared quotas, secret management, retention policy enforcement and independent backup infrastructure remain deployment responsibilities |
+
+The security stage passed 73 tests, including the 55 foundation regressions. No frontend, intelligence, routing or signing implementation arrived during this stage. No remote delivery occurred.

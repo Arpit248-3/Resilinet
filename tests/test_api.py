@@ -28,10 +28,10 @@ def test_startup_and_openapi(client):
         signing="degraded",
     )
     document = client.get("/openapi.json").json()
-    assert len(document["paths"]) == 5
+    assert len(document["paths"]) == 22
     post = document["paths"]["/api/disasters/{disaster_id}/sos"]["post"]
     assert {"200", "202", "409", "422", "503"} <= set(post["responses"])
-    assert post["security"] == [{"HTTPBearer": []}]
+    assert post["security"] == [{"HTTPBearer": []}, {}]
     assert "text" in document["components"]["schemas"]["SOS"]["required"]
 
 
@@ -56,10 +56,10 @@ def test_engine_outage_does_not_block(client, settings, item, engine):
     def offline():
         raise RuntimeError("secret diagnostic")
 
-    from tests.support import HEADERS
-
     probes = Probes(intelligence=offline, routing=offline, signing=lambda: True)
-    with TestClient(create_app(settings, probes), headers=HEADERS) as api:
+    with TestClient(
+        create_app(settings, probes), headers={"Authorization": client.headers["Authorization"]}
+    ) as api:
         details = api.get("/api/health")
         assert "secret diagnostic" not in details.text
         assert details.json() == dict(

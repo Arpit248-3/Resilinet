@@ -1,15 +1,15 @@
 """All public mutating operations run inside one request-local transaction."""
 
+import secrets
 from datetime import timedelta
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import Engine, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.dialects.sqlite import insert
 
 from backend.config import Settings
 from backend.errors import Problem
 from backend.logs import record
-from backend.maintenance import digest
 from backend.persistence.db import now, stamp, write
 from backend.persistence.v1 import (
     audit,
@@ -21,30 +21,62 @@ from backend.persistence.v1 import (
     reports,
     users,
 )
-from backend.schemas import SOS, Ack, GroupChange, GroupResult
+from backend.persistence.v3 import capabilities
+from backend.schemas import SOS, Ack, GroupChange, GroupResult, PrivateStatus
+from backend.security import Identity, authorize, digest, reading
 
 
-def authorize(session: Session, scope: str, token: str, *, operator=False) -> str:
-    user = session.scalar(
-        select(users.c.user_id).where(
-            users.c.token_hash == digest(token), users.c.status == "active"
-        )
+def guest_reference(s, scope):
+    # Legacy reports require a membership FK. This inactive marker cannot log in.
+    user = str(uuid5(UUID(scope), "guest-reports"))
+    s.execute(
+        insert(users)
+        .values(user_id=user, status="inactive", token_hash=secrets.token_hex(32))
+        .on_conflict_do_nothing(index_elements=["user_id"])
     )
-    if user is None:
-        raise Problem(401, "unauthorized")
-    role = session.scalar(
-        select(memberships.c.role)
-        .join(disasters)
-        .where(
-            memberships.c.disaster_id == scope,
-            memberships.c.user_id == user,
-            memberships.c.status == "active",
-            disasters.c.status == "active",
-        )
+    s.execute(
+        insert(memberships)
+        .values(disaster_id=scope, user_id=user, role="reporter", status="inactive")
+        .on_conflict_do_nothing()
     )
-    if not role or (operator and role != "operator"):
-        raise Problem(403, "forbidden")
     return user
+
+
+def private_status(engine, scope, event, identity, secret):
+    with reading(engine) as s:
+        if identity:
+            user = authorize(s, scope, identity).user
+            found = s.scalar(
+                select(reports.c.event_id).filter_by(
+                    disaster_id=scope, event_id=event, user_id=user
+                )
+            )
+        elif secret:
+            found = s.scalar(
+                select(capabilities.c.event_id).where(
+                    capabilities.c.disaster_id == scope,
+                    capabilities.c.event_id == event,
+                    capabilities.c.secret_hash == digest(secret),
+                    capabilities.c.expires_at > stamp(now()),
+                )
+            )
+        else:
+            raise Problem(401, "unauthorized")
+        if not found:
+            raise Problem(404, "not_found")
+        state = s.scalar(
+            select(jobs.c.status)
+            .filter_by(disaster_id=scope, event_id=event)
+            .order_by(jobs.c.input_version.desc())
+            .limit(1)
+        )
+        return PrivateStatus(
+            schema_version=1,
+            event_id=event,
+            status={"pending": "received", "processing": "processing", "completed": "assessed"}.get(
+                state, "review"
+            ),
+        )
 
 
 def trace(session, scope, action, entity, correlation, user=None):
@@ -80,16 +112,40 @@ def enqueue(session, settings, scope, event, version, at):
 
 
 def ingest(
-    engine: Engine, settings: Settings, scope: str, token: str, item: SOS, correlation: UUID
+    engine: Engine,
+    settings: Settings,
+    scope: str,
+    identity: Identity | None,
+    item: SOS,
+    correlation: UUID,
+    secret: str | None = None,
 ) -> Ack:
     event = str(item.event_id)
     with write(engine) as session:
-        user = authorize(session, scope, token)
+        issued = None
+        if identity:
+            user = authorize(session, scope, identity).user
+        else:
+            if not session.scalar(
+                select(disasters.c.disaster_id).filter_by(disaster_id=scope, status="active")
+            ):
+                raise Problem(404, "not_found")
+            user = guest_reference(session, scope)
         original = item.model_dump_json()
         existing = session.execute(
             select(reports).filter_by(disaster_id=scope, event_id=event)
         ).first()
         if existing:
+            if not identity:
+                if not secret or not session.scalar(
+                    select(capabilities.c.event_id).where(
+                        capabilities.c.disaster_id == scope,
+                        capabilities.c.event_id == event,
+                        capabilities.c.secret_hash == digest(secret),
+                        capabilities.c.expires_at > stamp(now()),
+                    )
+                ):
+                    raise Problem(409, "conflict")
             if existing.user_id != user or existing.original_json != original:
                 raise Problem(409, "conflict")
             job = session.execute(
@@ -120,7 +176,18 @@ def ingest(
                 )
             )
             job = enqueue(session, settings, scope, event, 1, at)
-            trace(session, scope, "sos.accepted", event, correlation, user)
+            if not identity:
+                if not secret:
+                    issued = secrets.token_hex(32)
+                session.execute(
+                    capabilities.insert().values(
+                        disaster_id=scope,
+                        event_id=event,
+                        secret_hash=digest(secret or issued),
+                        expires_at=stamp(current + timedelta(days=30)),
+                    )
+                )
+            trace(session, scope, "sos.accepted", event, correlation, user if identity else None)
             received, status = at, "accepted"
         ack = Ack(
             schema_version=1,
@@ -130,6 +197,7 @@ def ingest(
             received_at=received,
             clock_suspect=suspect,
             status=status,
+            capability_token=issued,
         )
     record("sos." + status, correlation, disaster_id=scope, entity_id=event)
     return ack
@@ -149,7 +217,7 @@ def regroup(
     settings: Settings,
     scope: str,
     event: str,
-    token: str,
+    identity: Identity,
     item: GroupChange,
     correlation: UUID,
 ) -> GroupResult:
@@ -157,7 +225,7 @@ def regroup(
     target = str(item.incident_id) if item.incident_id else None
     version = item.expected_version + 1
     with write(engine) as session:
-        user = authorize(session, scope, token, operator=True)
+        user = authorize(session, scope, identity, "coordinator").user
         if not session.scalar(
             select(reports.c.event_id).filter_by(disaster_id=scope, event_id=event)
         ):

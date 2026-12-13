@@ -14,4 +14,10 @@ htmlcov/
 *.pem
 *.key
 *.bak
+exports/
+backups/
+*.log
+*.jsonl
+*.p12
+*.pfx
 node_modules/

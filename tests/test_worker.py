@@ -27,8 +27,9 @@ import os,json
 from backend.main import app
 from fastapi.testclient import TestClient
 with TestClient(app) as client:
+    login=client.post("/api/auth/login",json={"username":"demo","password":os.environ["TEST_TOKEN"]})
     response=client.post(os.environ["SOS_PATH"],json=json.loads(os.environ["SOS_INPUT"]),
-        headers={"Authorization":"Bearer "+os.environ["TEST_TOKEN"]})
+        headers={"Authorization":"Bearer "+login.json()["access_token"]})
     os._exit(0 if response.status_code==202 else 1)
 """
     env = {**os.environ, "RESILINET_DB_PATH": str(settings.db_path)}

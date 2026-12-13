@@ -8,11 +8,12 @@ from pydantic import ValidationError
 
 from backend.config import Settings
 from backend.main import create_app
-from backend.maintenance import DEMO_DISASTER, digest, review
+from backend.maintenance import DEMO_DISASTER, review
 from backend.persistence.db import write
-from backend.persistence.v1 import jobs, memberships, reports, users
+from backend.persistence.v1 import jobs, memberships, reports
+from backend.security import create_identity, hasher
 from backend.worker import process_one
-from tests.support import PATH, fixture_analysis, rows
+from tests.support import PATH, fixture_analysis, login_as, rows
 
 
 def test_storage_guards(tmp_path, settings, monkeypatch):
@@ -34,16 +35,15 @@ def test_storage_guards(tmp_path, settings, monkeypatch):
 def test_different_author_cannot_replay(engine, client, accepted, item):
     token = uuid4().hex
     user = str(uuid4())
+    encoded = hasher.hash(token)
     with write(engine) as session:
-        session.execute(
-            users.insert().values(user_id=user, status="active", token_hash=digest(token))
-        )
+        create_identity(session, user, "other-author", encoded)
         session.execute(
             memberships.insert().values(
                 disaster_id=DEMO_DISASTER, user_id=user, role="reporter", status="active"
             )
         )
-    response = client.post(PATH, json=item, headers={"Authorization": "Bearer " + token})
+    response = client.post(PATH, json=item, headers=login_as(client, "other-author", token))
     assert response.status_code == 409 and accepted["job_id"] not in response.text
     assert len(rows(engine, jobs)) == 1
 

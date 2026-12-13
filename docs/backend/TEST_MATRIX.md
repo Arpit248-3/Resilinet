@@ -97,3 +97,74 @@ The commands returned success. Fresh migration reported 0002 at head with no upg
 - The initial storage run (`uv run pytest -q tests/test_storage.py --tb=short`) had 6 pass and 1 fail. The first test connection held its transaction after the expected FK error. Rolling back before the next writer fixed the test. The isolated rerun passed 7/7. The locked database behavior is covered independently.
 - Starlette warned about the legacy httpx test client. The development lock now uses its supported httpx2 client. Ruff flagged a constructed default probe and import hygiene. These were corrected before the full run.
 - During development, the API subset passed 27 tests, worker subset 10, and the first combined run passed 47 after timestamp and live-server additions. Advisory and boundary subsets then passed 4 each. Final counts above supersede the subsets.
+
+## Security gate on 14 December 2026
+
+Starting branch himanshu/backend-integration at 474e64e passed 55 tests in 9.64 seconds. After migrating the test clients to signed login, all 55 passed again in 20.61 seconds. The first route import check caught an incorrect read-session import and a stale variable from the bearer migration. Both were corrected before regression testing. Focused identity and operations checks subsequently passed 18 tests. The full locked run passed **73 tests, zero failed, zero skipped in 31.68 seconds**. Ruff check and formatting passed for 41 files.
+
+The exact locked gate and management commands follow. No real credentials were used. The recovery run repeated seeding, backed up and restored the migrated database, verified one membership, bootstrapped a scoped administrator on the isolated restore and ran expired-access cleanup. Alembic reported 0003 at head and no new upgrade operations. The generated schema listed 22 paths. There are 34 application tables.
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
+$env:UV_LINK_MODE = 'copy'
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+uv sync --locked
+uv run --locked python -c "import sys,sqlite3; print(sys.version,sqlite3.sqlite_version)"
+uv run --locked ruff check backend migrations tests
+uv run --locked ruff format --check backend migrations tests
+uv run --locked pytest -q --tb=short
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$dir = Join-Path $env:TEMP ("resilinet-check-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $dir | Out-Null
+$env:RESILINET_DB_PATH = Join-Path $dir 'fresh.sqlite3'
+$env:RESILINET_DEMO_TOKEN = [guid]::NewGuid().ToString('N')
+uv run --locked alembic upgrade head
+uv run --locked alembic current
+uv run --locked alembic check
+uv run --locked python -m backend.maintenance seed
+uv run --locked python -m backend.maintenance seed
+Remove-Item Env:RESILINET_DEMO_TOKEN
+uv run --locked python -m backend.maintenance backup "$dir/backup.sqlite3"
+uv run --locked python -m backend.maintenance restore "$dir/backup.sqlite3" "$dir/restored.sqlite3"
+$env:RESILINET_DB_PATH = Join-Path $dir 'restored.sqlite3'
+uv run --locked python -m backend.maintenance review cd5601cb-79ba-4cc4-91c0-7dcaeeee0001
+uv run --locked python -c "from backend.persistence.db import Session, Settings, database, ready; from sqlalchemy import text; s=Session(database(Settings())); print(ready(s),s.scalar(text('select count(*) from memberships'))); assert ready(s)=='ready' and s.scalar(text('select count(*) from memberships'))==1; s.close()"
+uv run --locked python -c "from backend.main import app; print([(k,list(v)) for k,v in app.openapi()['paths'].items()])"
+$env:RESILINET_BOOTSTRAP_PASSWORD = [guid]::NewGuid().ToString('N')
+uv run --locked python -m backend.maintenance bootstrap cd5601cb-79ba-4cc4-91c0-7dcaeeee0001 local-admin
+Remove-Item Env:RESILINET_BOOTSTRAP_PASSWORD
+uv run --locked python -m backend.maintenance prune-access
+uv run --locked python -c "from backend.persistence.db import TABLES; from backend.main import app; print(len(TABLES),len(app.openapi()['paths']))"
+```
+
+### Security regression mapping
+
+Each row passed on file-backed SQLite except pure validation assertions within the same tests. Reused tests may cover multiple mandatory cases.
+
+| Gate | Requirement | Test and observed evidence |
+| --- | --- | --- |
+| S1 | Guest SOS | test_guest_status_and_replay accepts 202 without a user. test_guest_rollback_no_credential_leak rolls back all guest inserts after an audit failure |
+| S2 | Authorized private status | test_guest_offline_secret uses a pre-generated private secret and survives replay |
+| S3 | Unauthorized private status | test_guest_status_and_replay denies bare UUIDs, other identities, scope and ID substitutions, wrong and expired secrets |
+| S4 | Signed credentials | test_malformed_or_forged_never_becomes_guest rejects unsigned, malformed, wrongly signed, invalid issuer, audience and session inputs. test_legacy_upgrade_closes_static_bearer preserves membership |
+| S5 | Expiry | test_malformed_or_forged_never_becomes_guest rejects expired signed claims. test_offline_expired_and_renewed rejects expired persisted session |
+| S6 | Disabled or revoked | test_disabled_revoked_and_passwords rejects disabled login and disabled or signed-out use |
+| S7 | Privilege escalation | test_scoped_admin_provision_and_revocation refuses self-grant, client role injection, non-admin provisioning and wrong scope. A valid grant revokes previous sessions |
+| S8 | Stock and approval permissions | test_inventory_permission_and_stale_plan denies citizen, ungranted coordinator, administrator and volunteer writes. One authorized movement survives replay. test_approval_is_explicit approves once without stock effects |
+| S9 | Volunteer object ownership | test_record_scope_bulk_and_filters verifies assignment, route, delivery and receipt metadata for owner and non-owner |
+| S10 | Cross-disaster access | test_authorization_and_scope, test_scoped_admin_provision_and_revocation and test_record_scope_bulk_and_filters deny wrong scope |
+| S11 | Bulk | test_record_scope_bulk_and_filters rejects a mixed unauthorized lookup as a whole and caps at 50 |
+| S12 | Dashboard and error privacy | test_privacy_and_production checks suppression, filters and no personal markers |
+| S13 | Client-owned fields | test_no_mass_assignment_or_engine_authority rejects ten server-owned fields before storage |
+| S14 | Oversize | test_no_mass_assignment_or_engine_authority and test_limits_and_cors exercise 413 and no accepted row |
+| S15 | Temporary throttling | test_temporary_throttle_shared_network checks 429, Retry-After, no row while limited and successful retry after the clock advances |
+| S16 | Shared network | Same test accepts another client from the same connection source. An operation quota still bounds rotating identifiers |
+| S17 | Malicious instructions | test_no_mass_assignment_or_engine_authority preserves hostile text and sends extra model commands to manual review without business writes |
+| S18 | Offline expiry | test_offline_expired_and_renewed verifies unchanged evidence on 401 and one submission after login and retry |
+| S19 | Revoked assignment | test_reassigned_offline_and_review accepts prior-owner evidence for review only. test_coordinator_recovery_separation rejects self-review. No stock issue or validated delivery created |
+| S20 | Passwords | test_disabled_revoked_and_passwords verifies actual Argon2id storage. test_password_change_revokes_sessions revokes both sessions, rejects the old password and accepts the new one |
+| S21 | Secret redaction | test_no_sensitive_logs, test_privacy_and_production and test_production_rejects_demo_and_validates_schema check tested markers, production failures, write-only secret schemas and minimal output |
+
+No real PWA, deployed TLS endpoint, external decision engines, production signing infrastructure, load environment or off-host storage were available for verification.

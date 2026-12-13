@@ -9,7 +9,12 @@ from backend.schemas import Assessment
 
 PATH = f"/api/disasters/{DEMO_DISASTER}/sos"
 TOKEN = "testOnly" + uuid4().hex
-HEADERS = {"Authorization": "Bearer " + TOKEN}
+
+
+def login_as(client, username="demo", password=TOKEN):
+    result = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert result.status_code == 200, result.text
+    return {"Authorization": "Bearer " + result.json()["access_token"]}
 
 
 def migrate(settings, revision="head"):

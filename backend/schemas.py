@@ -81,6 +81,16 @@ class Ack(V1):
     received_at: AwareDatetime
     clock_suspect: bool
     status: Literal["accepted", "duplicate"]
+    capability_token: str | None = Field(
+        None,
+        repr=False,
+        description="Only on first server-generated guest capability. Keep private.",
+    )
+
+
+class PrivateStatus(V1):
+    event_id: UUID
+    status: Literal["received", "processing", "assessed", "review"]
 
 
 class GroupChange(V1):

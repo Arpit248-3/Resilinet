@@ -10,10 +10,10 @@ import uvicorn
 
 from backend.main import create_app
 from backend.persistence.v1 import jobs, reports
-from tests.support import HEADERS, PATH, rows
+from tests.support import PATH, rows
 
 
-def test_uvicorn_loopback(engine, settings, item):
+def test_uvicorn_loopback(engine, settings, item, client):
     config = uvicorn.Config(
         create_app(settings),
         host="127.0.0.1",
@@ -39,12 +39,15 @@ def test_uvicorn_loopback(engine, settings, item):
                 response = conn.getresponse()
                 assert response.status == 200 and json.load(response)["ready"]
                 conn.request("GET", "/openapi.json")
-                assert len(json.load(conn.getresponse())["paths"]) == 5
+                assert len(json.load(conn.getresponse())["paths"]) == 22
                 conn.request(
                     "POST",
                     PATH,
                     body=json.dumps(item),
-                    headers={**HEADERS, "Content-Type": "application/json"},
+                    headers={
+                        "Authorization": client.headers["Authorization"],
+                        "Content-Type": "application/json",
+                    },
                 )
                 response = conn.getresponse()
                 assert response.status == 202
