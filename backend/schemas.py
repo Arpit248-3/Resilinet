@@ -1,0 +1,129 @@
+import re
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
+
+Priority = Annotated[float, Field(strict=True, ge=0, le=100)]
+Confidence = Annotated[float, Field(strict=True, ge=0, le=1)]
+Component = Literal["ready", "degraded"]
+
+
+def client_timestamp(value):
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})",
+        value,
+    ):
+        raise ValueError("Expected timestamp with offset")
+    return value
+
+
+ClientTime = Annotated[AwareDatetime, BeforeValidator(client_timestamp)]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, allow_inf_nan=False, revalidate_instances="always"
+    )
+
+
+class V1(Model):
+    schema_version: Literal[1]
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def exact_version(cls, v):
+        if type(v) is not int:
+            raise ValueError("Invalid version")
+        return v
+
+
+class Location(Model):
+    latitude: float | None = Field(None, strict=True, ge=-90, le=90)
+    longitude: float | None = Field(None, strict=True, ge=-180, le=180)
+    accuracy_m: float | None = Field(None, strict=True, ge=0, le=1000000)
+    source: Literal["gps", "manual", "network", "unknown"] = "unknown"
+    captured_at: ClientTime | None = None
+    landmark: str | None = Field(None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def paired(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Coordinates must be paired")
+        return self
+
+
+class SOS(V1):
+    event_id: UUID
+    text: str = Field(min_length=1, max_length=4096, pattern=r"\S")
+    captured_at: ClientTime
+    occurred_at: ClientTime | None = None
+    affected_people: StrictInt | None = Field(None, ge=0, le=10000000)
+    location: Location | None = None
+
+
+class Ack(V1):
+    disaster_id: UUID
+    event_id: UUID
+    job_id: UUID
+    received_at: AwareDatetime
+    clock_suspect: bool
+    status: Literal["accepted", "duplicate"]
+
+
+class GroupChange(V1):
+    change_id: UUID
+    expected_version: StrictInt = Field(ge=0, le=2147483647)
+    incident_id: UUID | None
+    create_incident: bool = Field(False, strict=True)
+
+    @model_validator(mode="after")
+    def target(self):
+        if self.create_incident and self.incident_id is None:
+            raise ValueError("Missing incident")
+        return self
+
+
+class GroupResult(V1):
+    event_id: UUID
+    incident_id: UUID | None
+    version: int
+    change_id: UUID
+
+
+class Assessment(V1):
+    category: str = Field(min_length=1, max_length=64)
+    summary: str = Field(min_length=1, max_length=1024)
+    confidence: Confidence | None
+    priority: Priority | None
+
+
+class Health(Model):
+    status: Literal["ready", "degraded", "unavailable"]
+    ready: bool
+    database: Literal["ready", "unavailable", "schema_missing"]
+    intelligence: Component
+    routing: Component
+    signing: Component
+
+
+class ErrorDetail(Model):
+    code: str
+    message: str
+    correlation_id: UUID
+
+
+class ErrorResponse(V1):
+    error: ErrorDetail
