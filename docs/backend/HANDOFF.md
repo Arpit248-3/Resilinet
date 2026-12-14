@@ -46,7 +46,7 @@ Use GET /api/health/live for process checks and GET /api/health/ready for traffi
 The API enqueues work even without intelligence. Run a separate process on the same host using the same RESILINET_DB_PATH. A trusted adapter is required. The following placeholder must be replaced with a real installed module and callable.
 
 ```powershell
-uv run --locked python -m backend.worker --adapter your_module:analyze
+uv run --locked python -m backend.worker --adapter backend.engine_adapter:analyze
 uv run --locked python -m backend.maintenance review cd5601cb-79ba-4cc4-91c0-7dcaeeee0001
 ```
 
@@ -76,4 +76,4 @@ A same-disk rehearsal protects against neither disk loss nor an infrastructure f
 
 Configure production secrets and HTTPS origins, actual TLS termination, trusted forwarding, shared ingress quotas, encrypted storage, restricted ACLs, monitoring and off-host recovery. Test credential provisioning and review staffing in the target deployment. Disable raw proxy/access logging of request bodies, query strings and credentials. Keep signing private keys outside database and application logs.
 
-For offline PWA operation, **offline storage is not offline communication**: an SOS saved locally in IndexedDB cannot reach responders until a functioning communication channel connects to the server. Browser storage eviction (quota pressure, OS cleanup, private/incognito sessions) or physical device loss destroys unsynchronized reports and guest capability secrets; production clients should request `navigator.storage.persist()`, clearly advise citizens of local-only status, and pair with alternative communication channels (mesh/SMS/radio relay) when IP connectivity fails. Signing, route decisions, Arpit `origin/main` PWA route reconciliation and the real algorithm integrations remain open.
+For offline PWA operation, **offline storage is not offline communication**: an SOS saved locally in IndexedDB cannot reach responders until a functioning communication channel connects to the server. Browser storage eviction (quota pressure, OS cleanup, private/incognito sessions) or physical device loss destroys unsynchronized reports and guest capability secrets; production clients should request `navigator.storage.persist()`, clearly advise citizens of local-only status, and pair with alternative communication channels (mesh/SMS/radio relay) when IP connectivity fails. Arpit's `intelligence/` and `decision_engine/` modules are now integrated via `backend.engine_adapter:analyze` and `backend/assessments.py`; Arpit `origin/main` PWA route reconciliation (`/api/sync`), operational routing endpoints, optional simulation dependencies (`pyyaml`, `jsonschema` for `decision_engine/tests/test_simulation.py`), and production secret/TLS infrastructure remain open.

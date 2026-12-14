@@ -13,6 +13,7 @@ from backend.persistence.db import now, stamp, write
 from backend.persistence.v1 import incidents
 from backend.persistence.v2 import assignments, inventory, movements, plans, resources
 from backend.persistence.v3 import changes, commands
+from backend.persistence.v5 import allocation_plan_states
 from backend.requests import Changed
 from backend.security import authorize, digest, member
 from backend.service import trace
@@ -51,6 +52,10 @@ def approve(s, scope, actor, entity, item):
     plan = s.execute(select(plans).filter_by(disaster_id=scope, plan_id=entity)).first()
     if not plan:
         raise Problem(404, "not_found")
+    if s.scalar(
+        select(allocation_plan_states.c.stale).filter_by(disaster_id=scope, plan_id=entity)
+    ):
+        raise Problem(409, "stale_version")
     try:
         recommendation = Recommendation.model_validate_json(plan.proposal_json)
         expiry = datetime.fromisoformat(plan.expires_at)

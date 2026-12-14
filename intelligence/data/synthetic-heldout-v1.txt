@@ -1,0 +1,33 @@
+# Independently written synthetic holdout. No incident appears in training.
+EV01|rescue|Fishing crew marooned on a sandbar send a boat urgently
+EV02|rescue|Please rescue commuters trapped in the tram
+EV03|medical|Nurse reports a broken arm at the post office ambulance needed
+EV04|medical|Grandmother needs her medicine before the evening
+EV05|water|Our spring is polluted please bring clean water
+EV06|water|Need twenty litres of drinking water near the fort
+EV07|food|No food in the canteen for the school kids
+EV08|food|Community kitchen is empty send rice and meals
+EV09|shelter|Need shelter for three families at pier seven
+EV10|shelter|Street vendors need tents after the storm
+EV11|flood|Flooding reported in the western suburb
+EV12|flood|Sea water rising past the seawall
+EV13|road_hazard|Market road closed after a rockfall
+EV14|road_hazard|Southern bridge collapsed overnight
+EV15|connectivity_loss|Lost all phone reception on the trail
+EV16|connectivity_loss|Unreliable network in the old quarter
+EV17|water food|Bring meals and bottled water to the ferry queue
+EV18|rescue medical|Fallen scaffolding trapped an injured mason please send a doctor
+EV19|flood road_hazard|Forest highway flooded no vehicles can pass
+EV20|rescue flood|Rising river has flooded the zoo workers stranded
+EV21|shelter food|Displaced tenants requesting shelter and rice
+EV22|connectivity_loss medical|Network down and child hurt at the bus stop
+EV23|road_hazard rescue|Visitors stranded beyond a blocked mountain road
+EV24|water connectivity_loss|No mobile coverage we also need safe water
+EV25||Flood myths in a museum exhibition
+EV26||Annual rescue competition winners announced
+EV27||No injury at the skate park
+EV28||Coffee and biscuits served in the lobby
+EV29||No tents required everyone returned to their homes
+EV30||Practice call for the fire brigade
+EV31||No ambulance needed the cyclist is fine
+EV32||Found my bag at the railway platform

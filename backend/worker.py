@@ -1,10 +1,11 @@
 """Run as a separate process with a trusted, locally installed analysis adapter."""
 
 import argparse
+import json
 import random
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from uuid import UUID, uuid4
 
@@ -14,11 +15,26 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from backend import dependencies
 from backend.config import Settings
-from backend.integrations import AnalysisInput, Analyzer, PermanentFailure
+from backend.engine_adapter import AnalysisSnapshot, PeerObservation, ZoneContext
+from backend.integrations import (
+    AnalysisInput,
+    Analyzer,
+    EngineBusyError,
+    EngineTimeoutError,
+    EngineUnavailableError,
+    PermanentFailure,
+)
 from backend.logs import record
 from backend.persistence.db import database, now, stamp, write
-from backend.persistence.v1 import analyses, assessments, incidents, jobs, reports
-from backend.persistence.v4 import events
+from backend.persistence.v1 import analyses, assessments, incidents, jobs, links, reports
+from backend.persistence.v2 import assignments, delivery_events
+from backend.persistence.v3 import decisions, reviews
+from backend.persistence.v4 import events, transitions
+from backend.persistence.v5 import (
+    incident_intelligence_state,
+    report_intelligence,
+    zone_telemetry,
+)
 from backend.schemas import SOS, Assessment
 from backend.service import current_link, trace
 
@@ -34,11 +50,175 @@ class Claim:
     item: AnalysisInput
     attempt: int
     maximum: int
+    snapshot: AnalysisSnapshot | None = None
 
 
 def backoff(attempt: int) -> float:
     seconds = min(300, 2 ** min(9, attempt))
     return random.uniform(seconds / 2, seconds)
+
+
+def _source_key(scope: str, user_id: str, event_id: str) -> str:
+    guest_marker = str(uuid4())  # unreachable sentinel fallback
+    from uuid import uuid5
+
+    guest_marker = str(uuid5(UUID(scope), "guest-reports"))
+    return f"guest:{event_id}" if user_id == guest_marker else user_id
+
+
+def _load_snapshot(
+    session, scope: str, job_event: str, input_version: int, sos: SOS, instant: datetime
+):
+    rep = session.execute(select(reports).filter_by(disaster_id=scope, event_id=job_event)).first()
+    entry = dependencies.lookup(session, scope, job_event)
+    root_event = entry.root_id if entry and entry.root_id else job_event
+    link = current_link(session, scope, root_event)
+    inc_id = link.incident_id if link and link.incident_id else None
+    inc_version = 0
+    ev_revision = 0
+    zone_id = None
+    if inc_id:
+        inc_version = (
+            session.scalar(
+                select(incidents.c.version).filter_by(disaster_id=scope, incident_id=inc_id)
+            )
+            or 0
+        )
+        state = session.execute(
+            select(incident_intelligence_state).filter_by(disaster_id=scope, incident_id=inc_id)
+        ).first()
+        if state:
+            ev_revision = state.evidence_revision
+            zone_id = state.zone_id
+
+    # Load up to 20 ready peer observations for evidence fusion and grouping comparisons.
+    latest_links = {}
+    for lk in session.execute(
+        select(links.c.event_id, links.c.incident_id)
+        .filter_by(disaster_id=scope)
+        .order_by(links.c.event_id, links.c.version)
+    ).all():
+        latest_links[lk.event_id] = lk.incident_id
+
+    peer_rows = session.execute(
+        select(
+            reports.c.event_id,
+            reports.c.user_id,
+            reports.c.original_json,
+            reports.c.captured_at,
+            reports.c.latitude,
+            reports.c.longitude,
+        )
+        .join(events, (events.c.disaster_id == scope) & (events.c.event_id == reports.c.event_id))
+        .where(
+            reports.c.disaster_id == scope,
+            reports.c.event_id != job_event,
+            events.c.status == "ready",
+        )
+        .order_by(reports.c.received_at.desc())
+        .limit(20)
+    ).all()
+    peers = []
+    for p in peer_rows:
+        p_sos = SOS.model_validate_json(p.original_json)
+        peers.append(
+            PeerObservation(
+                event_id=UUID(p.event_id),
+                text=p_sos.text,
+                locale="en-IN",
+                observed_at=datetime.fromisoformat(p.captured_at).astimezone(UTC),
+                source_key=_source_key(scope, p.user_id, p.event_id),
+                supports_claim=True,
+                incident_id=UUID(latest_links[p.event_id])
+                if latest_links.get(p.event_id)
+                else None,
+                coordinates=(p.latitude, p.longitude) if p.latitude is not None else None,
+                affected_people=p_sos.affected_people,
+            )
+        )
+
+    zone_ctx = None
+    tel = None
+    if zone_id:
+        tel = session.execute(
+            select(zone_telemetry).filter_by(disaster_id=scope, zone_id=zone_id)
+        ).first()
+    else:
+        all_tel = session.execute(
+            select(zone_telemetry).filter_by(disaster_id=scope).limit(2)
+        ).all()
+        if len(all_tel) == 1:
+            tel = all_tel[0]
+    if tel:
+        zone_ctx = ZoneContext(
+            zone_id=UUID(tel.zone_id),
+            population_estimate=tel.population_estimate,
+            hazard_severity=tel.hazard_severity,
+            connectivity_estimate=tel.connectivity_estimate,
+            connectivity_status=tel.connectivity_status,
+            report_count=sum(
+                1 for p in peers if p.incident_id == (UUID(inc_id) if inc_id else None)
+            )
+            + 1,
+        )
+
+    requested_units = None
+    fulfilled_units = None
+    if inc_id:
+        phase = session.execute(
+            select(transitions.c.needs_json)
+            .filter_by(disaster_id=scope, incident_id=inc_id)
+            .order_by(transitions.c.version.desc())
+            .limit(1)
+        ).first()
+        if phase:
+            needs = json.loads(phase.needs_json)
+            requested_units = sum(int(n["quantity"]) for n in needs)
+            del_rows = session.execute(
+                select(delivery_events.c.original_json)
+                .join(
+                    assignments,
+                    (assignments.c.disaster_id == scope)
+                    & (assignments.c.assignment_id == delivery_events.c.assignment_id),
+                )
+                .join(
+                    reviews,
+                    (reviews.c.disaster_id == scope)
+                    & (reviews.c.event_id == delivery_events.c.event_id),
+                )
+                .join(
+                    decisions,
+                    (decisions.c.disaster_id == scope)
+                    & (decisions.c.event_id == delivery_events.c.event_id),
+                )
+                .where(
+                    delivery_events.c.disaster_id == scope,
+                    assignments.c.incident_id == inc_id,
+                    reviews.c.reason == "owner",
+                    decisions.c.decision == "verified_evidence",
+                )
+            ).all()
+            fulfilled_units = sum(
+                int(line["quantity"])
+                for r in del_rows
+                for line in json.loads(r.original_json).get("items", [])
+            )
+
+    return AnalysisSnapshot(
+        disaster_id=UUID(scope),
+        event_id=UUID(job_event),
+        input_version=input_version,
+        incident_id=UUID(inc_id) if inc_id else None,
+        incident_version=inc_version,
+        evidence_revision=ev_revision,
+        as_of=instant.astimezone(UTC),
+        source_key=_source_key(scope, rep.user_id, job_event),
+        coordinates=(rep.latitude, rep.longitude) if rep.latitude is not None else None,
+        peers=tuple(peers),
+        zone=zone_ctx,
+        requested_units=requested_units,
+        fulfilled_units=fulfilled_units,
+    )
 
 
 def claim(engine: Engine, settings: Settings, worker_id: str, *, clock=now) -> Claim | None:
@@ -92,12 +272,21 @@ def claim(engine: Engine, settings: Settings, worker_id: str, *, clock=now) -> C
                 disaster_id=job.disaster_id, event_id=job.event_id
             )
         ).scalar_one()
+        sos = SOS.model_validate_json(original)
+        snapshot = _load_snapshot(
+            session, job.disaster_id, job.event_id, job.input_version, sos, instant
+        )
     # Never hold a connection while the engine runs.
-    item = AnalysisInput(
-        UUID(job.disaster_id), job.input_version, SOS.model_validate_json(original)
-    )
+    item = AnalysisInput(UUID(job.disaster_id), job.input_version, sos)
     return Claim(
-        job.disaster_id, job.job_id, worker_id, fence, item, job.attempt_count + 1, job.max_attempts
+        job.disaster_id,
+        job.job_id,
+        worker_id,
+        fence,
+        item,
+        job.attempt_count + 1,
+        job.max_attempts,
+        snapshot=snapshot,
     )
 
 
@@ -114,8 +303,16 @@ def owned(ticket: Claim, at: str):
     )
 
 
-def fail(engine: Engine, ticket: Claim, *, permanent=False, clock=now) -> bool:
+def fail(
+    engine: Engine,
+    ticket: Claim,
+    *,
+    permanent=False,
+    error_code: str | None = None,
+    clock=now,
+) -> bool:
     terminal = permanent or ticket.attempt >= ticket.maximum
+    code = error_code or ("invalid_analysis" if permanent else "engine_failure")
     with write(engine) as session:
         instant = clock()
         changed = session.execute(
@@ -124,7 +321,7 @@ def fail(engine: Engine, ticket: Claim, *, permanent=False, clock=now) -> bool:
             .values(
                 status="manual_review" if terminal else "retryable_failure",
                 lease_until=None,
-                last_error_code="invalid_analysis" if permanent else "engine_failure",
+                last_error_code=code,
                 next_retry_at=stamp(instant + timedelta(seconds=backoff(ticket.attempt))),
             )
         )
@@ -136,7 +333,7 @@ def fail(engine: Engine, ticket: Claim, *, permanent=False, clock=now) -> bool:
     return True
 
 
-def complete(engine: Engine, ticket: Claim, output: Assessment, *, clock=now) -> bool:
+def complete(engine: Engine, ticket: Claim, output: Assessment, *, clock=now, rich=None) -> bool:
     scope, event = ticket.scope, str(ticket.item.event.event_id)
     correlation = uuid4()
     with write(engine) as session:
@@ -165,16 +362,70 @@ def complete(engine: Engine, ticket: Claim, output: Assessment, *, clock=now) ->
                 priority=output.priority,
             )
         )
-        if (
-            link
-            and link.incident_id
-            and session.scalar(
-                select(incidents.c.status).filter_by(
-                    disaster_id=scope, incident_id=link.incident_id
+
+        entry = dependencies.lookup(session, scope, event)
+        root_event = entry.root_id if entry and entry.root_id else event
+        root_link = link if root_event == event else current_link(session, scope, root_event)
+        target_inc = root_link.incident_id if root_link else None
+        inc_row = (
+            session.execute(
+                select(incidents).filter_by(disaster_id=scope, incident_id=target_inc)
+            ).first()
+            if target_inc
+            else None
+        )
+        cur_state = (
+            session.execute(
+                select(incident_intelligence_state).filter_by(
+                    disaster_id=scope, incident_id=target_inc
+                )
+            ).first()
+            if target_inc
+            else None
+        )
+        obsolete = False
+        if target_inc:
+            if not inc_row or inc_row.status != "open":
+                obsolete = True
+            elif ticket.snapshot:
+                if inc_row.version > ticket.snapshot.incident_version:
+                    obsolete = True
+                if cur_state and cur_state.evidence_revision > ticket.snapshot.evidence_revision:
+                    obsolete = True
+
+        if rich is not None:
+            session.execute(
+                report_intelligence.insert().values(
+                    disaster_id=scope,
+                    job_id=ticket.job_id,
+                    event_id=event,
+                    incident_id=target_inc,
+                    input_version=ticket.item.input_version,
+                    incident_version=inc_row.version if inc_row else 0,
+                    evidence_revision=cur_state.evidence_revision if cur_state else 0,
+                    result_schema_version=1,
+                    snapshot_fingerprint=rich.snapshot_fingerprint,
+                    nlp_version=rich.nlp_version,
+                    evidence_version=rich.evidence_version,
+                    priority_version=rich.priority_version,
+                    urgency_score=rich.urgency_score,
+                    confidence_score=rich.confidence_score,
+                    priority_score=rich.priority_score,
+                    score_min=rich.score_min,
+                    score_max=rich.score_max,
+                    people_estimate=rich.people_estimate,
+                    emergency_review=int(rich.emergency_review),
+                    requires_review=int(rich.requires_review),
+                    proposed_group_id=str(rich.proposed_group_id)
+                    if rich.proposed_group_id
+                    else None,
+                    status="superseded" if obsolete else "active",
+                    output_json=rich.model_dump_json(),
+                    computed_at=instant,
                 )
             )
-            == "open"
-        ):
+
+        if link and link.incident_id and inc_row and inc_row.status == "open" and not obsolete:
             # This assessment records the contribution of this report, never a synthesized total.
             version = session.execute(
                 update(incidents)
@@ -196,7 +447,100 @@ def complete(engine: Engine, ticket: Claim, output: Assessment, *, clock=now) ->
                     processed_at=instant,
                 )
             )
-        trace(session, scope, "job.completed", ticket.job_id, correlation)
+
+        if (
+            rich is not None
+            and target_inc
+            and inc_row
+            and inc_row.status == "open"
+            and not obsolete
+        ):
+            new_inc_ver = session.scalar(
+                select(incidents.c.version).filter_by(disaster_id=scope, incident_id=target_inc)
+            )
+            session.execute(
+                update(report_intelligence)
+                .where(
+                    report_intelligence.c.disaster_id == scope,
+                    report_intelligence.c.incident_id == target_inc,
+                    report_intelligence.c.job_id != ticket.job_id,
+                    report_intelligence.c.status == "active",
+                )
+                .values(status="superseded")
+            )
+            zone_id = (
+                str(ticket.snapshot.zone.zone_id)
+                if ticket.snapshot and ticket.snapshot.zone
+                else None
+            )
+            if cur_state and cur_state.override_id is not None:
+                # Active human override cannot be overwritten silently; surface stale flag for review.
+                session.execute(
+                    update(incident_intelligence_state)
+                    .filter_by(disaster_id=scope, incident_id=target_inc)
+                    .values(
+                        incident_version=new_inc_ver,
+                        active_job_id=ticket.job_id,
+                        active_fence=ticket.fence,
+                        active_snapshot_fingerprint=rich.snapshot_fingerprint,
+                        override_stale=1,
+                        requires_review=1,
+                        updated_at=instant,
+                    )
+                )
+            elif cur_state:
+                session.execute(
+                    update(incident_intelligence_state)
+                    .filter_by(disaster_id=scope, incident_id=target_inc)
+                    .values(
+                        zone_id=zone_id or cur_state.zone_id,
+                        incident_version=new_inc_ver,
+                        evidence_revision=cur_state.evidence_revision + 1,
+                        active_job_id=ticket.job_id,
+                        active_fence=ticket.fence,
+                        active_snapshot_fingerprint=rich.snapshot_fingerprint,
+                        urgency_score=rich.urgency_score,
+                        confidence_score=rich.confidence_score,
+                        priority_score=rich.priority_score,
+                        people_estimate=rich.people_estimate,
+                        emergency_review=int(rich.emergency_review),
+                        requires_review=int(rich.requires_review),
+                        stale=0,
+                        assessment_json=rich.model_dump_json(),
+                        updated_at=instant,
+                    )
+                )
+            else:
+                session.execute(
+                    incident_intelligence_state.insert().values(
+                        disaster_id=scope,
+                        incident_id=target_inc,
+                        zone_id=zone_id,
+                        incident_version=new_inc_ver,
+                        evidence_revision=1,
+                        active_job_id=ticket.job_id,
+                        active_fence=ticket.fence,
+                        active_snapshot_fingerprint=rich.snapshot_fingerprint,
+                        urgency_score=rich.urgency_score,
+                        confidence_score=rich.confidence_score,
+                        priority_score=rich.priority_score,
+                        people_estimate=rich.people_estimate,
+                        emergency_review=int(rich.emergency_review),
+                        requires_review=int(rich.requires_review),
+                        stale=0,
+                        assessment_json=rich.model_dump_json(),
+                        override_id=None,
+                        override_stale=0,
+                        updated_at=instant,
+                    )
+                )
+        trace(
+            session,
+            scope,
+            "job.superseded" if obsolete else "job.completed",
+            ticket.job_id,
+            correlation,
+        )
     record("job.completed", correlation, disaster_id=scope, entity_id=ticket.job_id)
     return True
 
@@ -206,14 +550,25 @@ def process_one(engine: Engine, settings: Settings, worker_id: str, analyzer: An
     if not ticket:
         return False
     try:
-        result = Assessment.model_validate(analyzer(ticket.item))
+        if getattr(analyzer, "accepts_snapshot", False):
+            rich = analyzer.analyze_snapshot(ticket.item, ticket.snapshot)
+            result = rich.to_assessment()
+        else:
+            rich = None
+            result = Assessment.model_validate(analyzer(ticket.item))
     except (PermanentFailure, ValidationError):
         fail(engine, ticket, permanent=True)
+    except EngineTimeoutError:
+        fail(engine, ticket, error_code="engine_timeout")
+    except EngineUnavailableError:
+        fail(engine, ticket, error_code="engine_unavailable")
+    except EngineBusyError:
+        fail(engine, ticket, error_code="engine_busy")
     except Exception:
         # Exception strings may contain the original SOS. Retain only a fixed code.
         fail(engine, ticket)
     else:
-        complete(engine, ticket, result)
+        complete(engine, ticket, result, rich=rich)
     return True
 
 

@@ -78,6 +78,10 @@ class Limits:
                         "/delivery-observations/recover",
                         "/incident",
                         "/state",
+                        "/override",
+                        "/telemetry",
+                        "/assess",
+                        "/propose",
                     )
                 )
             ):

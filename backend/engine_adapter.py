@@ -1,0 +1,723 @@
+"""Thin integration adapter wrapping Arpit's intelligence and decision_engine modules.
+
+No alternative intelligence or decision algorithms live here. Missing modules fail
+explicitly as unavailable rather than falling back to synthetic fixture outputs.
+"""
+
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from importlib import import_module
+from threading import BoundedSemaphore
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field, StrictInt, model_validator
+
+from backend.canonical import canonical_json
+from backend.config import Settings
+from backend.integrations import (
+    AnalysisInput,
+    EngineBusyError,
+    EngineTimeoutError,
+    EngineUnavailableError,
+    PermanentFailure,
+)
+from backend.schemas import V1, Assessment, Confidence, Model
+
+ALLOWED_NEEDS = {"rescue", "medical", "water", "food", "shelter", "unknown"}
+
+
+def _load(module_name: str):
+    try:
+        return import_module(module_name)
+    except Exception as exc:
+        raise EngineUnavailableError(f"Unavailable module: {module_name}") from exc
+
+
+class BoundedEngineRunner:
+    """Bound concurrent engine execution; hung timed-out threads retain their slot until exit."""
+
+    def __init__(self, concurrency: int = 4):
+        self._slots = BoundedSemaphore(concurrency)
+        self._pool = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="resilinet-ai")
+
+    def run(self, fn, *args, timeout_seconds: float = 10.0, **kwargs):
+        if not self._slots.acquire(blocking=False):
+            raise EngineBusyError("Engine execution capacity saturated")
+        released = False
+
+        def task():
+            nonlocal released
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                if not released:
+                    released = True
+                    self._slots.release()
+
+        try:
+            future = self._pool.submit(task)
+        except Exception:
+            if not released:
+                released = True
+                self._slots.release()
+            raise
+        try:
+            return future.result(timeout=timeout_seconds)
+        except FuturesTimeout as exc:
+            raise EngineTimeoutError("Engine execution timed out") from exc
+
+
+@dataclass(frozen=True)
+class PeerObservation:
+    event_id: UUID
+    text: str
+    locale: str
+    observed_at: datetime
+    source_key: str
+    supports_claim: bool
+    incident_id: UUID | None = None
+    coordinates: tuple[float, float] | None = None
+    affected_people: int | None = None
+
+
+@dataclass(frozen=True)
+class ZoneContext:
+    zone_id: UUID
+    population_estimate: int | None
+    hazard_severity: float | None
+    connectivity_estimate: float | None
+    connectivity_status: str
+    report_count: int
+
+
+@dataclass(frozen=True)
+class AnalysisSnapshot:
+    disaster_id: UUID
+    event_id: UUID
+    input_version: int
+    incident_id: UUID | None
+    incident_version: int
+    evidence_revision: int
+    as_of: datetime
+    source_key: str
+    coordinates: tuple[float, float] | None
+    peers: tuple[PeerObservation, ...] = ()
+    zone: ZoneContext | None = None
+    requested_units: int | None = None
+    fulfilled_units: int | None = None
+    locale: str = "en-IN"
+
+    @property
+    def fingerprint(self) -> str:
+        payload = {
+            "disaster_id": str(self.disaster_id),
+            "event_id": str(self.event_id),
+            "input_version": self.input_version,
+            "incident_id": str(self.incident_id) if self.incident_id else None,
+            "incident_version": self.incident_version,
+            "evidence_revision": self.evidence_revision,
+            "as_of": self.as_of.astimezone(UTC).isoformat(timespec="microseconds"),
+            "source_key": self.source_key,
+            "coordinates": list(self.coordinates) if self.coordinates else None,
+            "peers": [
+                {
+                    "event_id": str(p.event_id),
+                    "observed_at": p.observed_at.astimezone(UTC).isoformat(timespec="microseconds"),
+                    "source_key": p.source_key,
+                    "supports_claim": p.supports_claim,
+                    "incident_id": str(p.incident_id) if p.incident_id else None,
+                    "affected_people": p.affected_people,
+                }
+                for p in self.peers
+            ],
+            "zone": (
+                {
+                    "zone_id": str(self.zone.zone_id),
+                    "population_estimate": self.zone.population_estimate,
+                    "hazard_severity": self.zone.hazard_severity,
+                    "connectivity_estimate": self.zone.connectivity_estimate,
+                    "connectivity_status": self.zone.connectivity_status,
+                    "report_count": self.zone.report_count,
+                }
+                if self.zone
+                else None
+            ),
+            "requested_units": self.requested_units,
+            "fulfilled_units": self.fulfilled_units,
+            "locale": self.locale,
+        }
+        return hashlib.sha256(canonical_json(payload)).hexdigest()
+
+
+class GroupingCandidate(Model):
+    peer_event_id: UUID
+    incident_id: UUID | None
+    relation: str
+    corroborated: bool
+    reasons: tuple[str, ...]
+
+
+class ValidatedIntelligenceResult(V1):
+    """Strict boundary model rejecting malformed, out-of-range, or privileged AI fields."""
+
+    disaster_id: UUID
+    event_id: UUID
+    incident_id: UUID | None
+    input_version: StrictInt = Field(ge=1)
+    incident_version: StrictInt = Field(ge=0)
+    evidence_revision: StrictInt = Field(ge=0)
+    snapshot_fingerprint: str = Field(min_length=64, max_length=64)
+    computed_at: AwareDatetime
+    nlp_version: str = Field(min_length=1, max_length=64)
+    evidence_version: str = Field(min_length=1, max_length=64)
+    priority_version: str = Field(min_length=1, max_length=64)
+    needs: tuple[str, ...] = Field(min_length=1)
+    categories: tuple[str, ...]
+    urgency_score: Confidence | None
+    confidence_score: Confidence | None
+    priority_score: Confidence | None
+    score_min: Confidence | None = None
+    score_max: Confidence | None = None
+    people_estimate: StrictInt | None = Field(default=None, ge=0)
+    emergency_review: bool = Field(strict=True)
+    requires_review: bool = Field(strict=True)
+    unknown_fields: tuple[str, ...] = ()
+    contradictions: tuple[str, ...] = ()
+    review_reasons: tuple[str, ...] = ()
+    missing_inputs: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
+    proposed_group_id: UUID | None = None
+    grouping_candidates: tuple[GroupingCandidate, ...] = ()
+    limitations: str = ""
+
+    @model_validator(mode="after")
+    def validate_semantics(self):
+        if any(n not in ALLOWED_NEEDS for n in self.needs):
+            raise ValueError("Unsupported extracted need")
+        if (
+            self.score_min is not None
+            and self.score_max is not None
+            and self.score_min > self.score_max
+        ):
+            raise ValueError("Invalid score bounds")
+        return self
+
+    def to_assessment(self) -> Assessment:
+        category = ",".join(self.categories) if self.categories else self.needs[0]
+        summary_parts = [f"needs={','.join(self.needs)}"]
+        if self.people_estimate is not None:
+            summary_parts.append(f"people_estimate={self.people_estimate}")
+        if self.emergency_review:
+            summary_parts.append("emergency_review=true")
+        if self.requires_review:
+            summary_parts.append("requires_review=true")
+        summary = "; ".join(summary_parts)[:1024]
+        return Assessment(
+            schema_version=1,
+            category=category[:64],
+            summary=summary or "sos_analysis",
+            confidence=self.confidence_score,
+            priority=(
+                round(self.priority_score * 100.0, 4) if self.priority_score is not None else None
+            ),
+        )
+
+
+class ValidatedZoneOutput(V1):
+    zone_id: UUID
+    zone_version: StrictInt = Field(ge=1)
+    evidence_revision: StrictInt = Field(ge=1)
+    algorithm_version: str = Field(min_length=1, max_length=64)
+    snapshot_fingerprint: str = Field(min_length=64, max_length=64)
+    observed_at: AwareDatetime
+    classification: str = Field(min_length=1, max_length=64)
+    estimated_risk: Literal["urgent", "high", "standard", "routine", "unknown"]
+    confidence: Confidence | None
+    freshness: Literal["fresh", "unknown", "stale"]
+    outreach_candidate: bool = Field(strict=True)
+    suspected_unmet_demand: bool = Field(strict=True)
+    reports_per_1000: float | None = Field(default=None, strict=True, ge=0)
+    expected_reports: float | None = Field(default=None, strict=True, ge=0)
+    anomaly_score: float | None = Field(default=None, strict=True, ge=0, le=100)
+    missing_information: tuple[str, ...] = ()
+    reason_codes: tuple[str, ...] = Field(min_length=1)
+    recommended_action: str = Field(min_length=1, max_length=512)
+
+
+class ArpitIntelligenceAdapter:
+    """Compose Arpit's SOS extraction, evidence fusion, grouping comparison, and priority engine."""
+
+    accepts_snapshot = True
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        runner: BoundedEngineRunner | None = None,
+        loader: Any = _load,
+    ):
+        self.settings = settings or Settings()
+        self.runner = runner or BoundedEngineRunner(self.settings.engine_concurrency)
+        self.loader = loader
+
+    def analyze_snapshot(
+        self, item: AnalysisInput, snapshot: AnalysisSnapshot | None = None
+    ) -> ValidatedIntelligenceResult:
+        sos_mod = self.loader("intelligence.sos")
+        ev_mod = self.loader("intelligence.evidence")
+        if_mod = self.loader("intelligence.interfaces")
+        cls_mod = self.loader("intelligence.classifier")
+        prio_mod = self.loader("decision_engine.priority")
+
+        event = item.event
+        if len(event.text) > 4000:
+            raise PermanentFailure("text_exceeds_nlp_limit")
+
+        snap = snapshot or AnalysisSnapshot(
+            disaster_id=item.disaster_id,
+            event_id=event.event_id,
+            input_version=item.input_version,
+            incident_id=None,
+            incident_version=0,
+            evidence_revision=0,
+            as_of=datetime.now(UTC),
+            source_key=f"event:{event.event_id}",
+            coordinates=(
+                (event.location.latitude, event.location.longitude)
+                if event.location and event.location.latitude is not None
+                else None
+            ),
+        )
+        as_of = snap.as_of.astimezone(UTC)
+        sos_input = if_mod.SosInput(event.text, snap.locale)
+        timeout = self.settings.engine_timeout_seconds
+
+        def execute_pipeline():
+            details = sos_mod.extract_sos(sos_input)
+            review_flags = list(details.review_reasons)
+            try:
+                cls_review = cls_mod.review_sos(sos_input)
+                for r in cls_review.review_reasons:
+                    if r not in review_flags:
+                        review_flags.append(r)
+            except Exception:
+                review_flags.append("Classifier second opinion unavailable")
+
+            signals = [
+                if_mod.EvidenceSignal(
+                    id=event.event_id,
+                    source="citizen",
+                    observed_at=event.captured_at.astimezone(UTC),
+                    independent_source_key=snap.source_key,
+                    supports_claim=True,
+                )
+            ]
+            for peer in snap.peers:
+                if peer.incident_id is not None and peer.incident_id == snap.incident_id:
+                    signals.append(
+                        if_mod.EvidenceSignal(
+                            id=peer.event_id,
+                            source="citizen",
+                            observed_at=peer.observed_at.astimezone(UTC),
+                            independent_source_key=peer.source_key,
+                            supports_claim=peer.supports_claim,
+                        )
+                    )
+            fusion = ev_mod.fuse_evidence(tuple(signals), as_of=as_of)
+
+            # Pairwise grouping proposals (advisory only, never auto-merges or sums counts).
+            current_obs = ev_mod.Observation(
+                id=event.event_id,
+                report=sos_input,
+                observed_at=event.captured_at.astimezone(UTC),
+                village_id=snap.zone.zone_id if snap.zone else None,
+                independent_source_key=snap.source_key,
+                coordinates=snap.coordinates,
+            )
+            candidates = []
+            proposed_group = None
+            for peer in snap.peers:
+                if peer.event_id == event.event_id:
+                    continue
+                if len(peer.text) > 4000:
+                    review_flags.append("Peer report exceeds NLP limit for grouping comparison")
+                    continue
+                peer_obs = ev_mod.Observation(
+                    id=peer.event_id,
+                    report=if_mod.SosInput(peer.text, peer.locale),
+                    observed_at=peer.observed_at.astimezone(UTC),
+                    village_id=snap.zone.zone_id if snap.zone else None,
+                    independent_source_key=peer.source_key,
+                    coordinates=peer.coordinates,
+                )
+                cmp_res = ev_mod.compare_reports(current_obs, peer_obs, as_of=as_of)
+                if cmp_res.relation == "possible_same_incident":
+                    candidates.append(
+                        {
+                            "peer_event_id": peer.event_id,
+                            "incident_id": peer.incident_id,
+                            "relation": cmp_res.relation,
+                            "corroborated": cmp_res.corroborated,
+                            "reasons": cmp_res.reasons,
+                        }
+                    )
+                    if proposed_group is None and peer.incident_id is not None:
+                        proposed_group = peer.incident_id
+
+            analysis = details.analysis
+            people_est = analysis.people_estimate
+            if people_est is None and event.affected_people is not None:
+                people_est = event.affected_people
+            if people_est is not None and people_est > self.settings.suspicious_people_threshold:
+                review_flags.append(
+                    f"Suspiciously large estimate ({people_est}) requires human review"
+                )
+
+            urgency = analysis.urgency_signal
+            confidence = fusion.assessment.confidence
+            life_threatening = any(n in {"rescue", "medical"} for n in analysis.needs) or (
+                urgency >= 0.8
+            )
+
+            # Independent priority assessment using nullable inputs (never coerce missing to 0).
+            priority_score = None
+            score_min = None
+            score_max = None
+            missing_inputs: tuple[str, ...] = ()
+            prio_reasons: list[str] = []
+            priority_version = prio_mod.PRIORITY_VERSION
+            emergency_review = bool(life_threatening)
+
+            if snap.zone is not None:
+                waiting_min = max(
+                    0, int((as_of - event.captured_at.astimezone(UTC)).total_seconds() // 60)
+                )
+                ctx = prio_mod.PriorityContext(
+                    village_id=snap.zone.zone_id,
+                    requested_units=snap.requested_units,
+                    fulfilled_units=snap.fulfilled_units,
+                    life_threatening=life_threatening,
+                    source_ref=str(event.event_id),
+                )
+                case = prio_mod.PriorityCase(
+                    context=ctx,
+                    urgency_signal=urgency,
+                    people_at_risk=people_est,
+                    connectivity_estimate=(
+                        None
+                        if snap.zone.connectivity_status == "unknown"
+                        else snap.zone.connectivity_estimate
+                    ),
+                    hazard_severity=snap.zone.hazard_severity,
+                    waiting_minutes=waiting_min,
+                )
+                prio_review = prio_mod.assess_priority(case, evidence_confidence=confidence)
+                priority_score = (
+                    prio_review.score / 100.0 if prio_review.score is not None else None
+                )
+                score_min = prio_review.score_range[0] / 100.0
+                score_max = prio_review.score_range[1] / 100.0
+                missing_inputs = prio_review.missing_inputs
+                emergency_review = bool(emergency_review or prio_review.emergency_review)
+                prio_reasons.extend(prio_review.reasons)
+                priority_version = (
+                    prio_review.version
+                    if prio_review.score is not None
+                    else f"{prio_review.version}:incomplete"
+                )
+            else:
+                missing_inputs = ("zone_context",)
+                priority_version = f"{prio_mod.PRIORITY_VERSION}:incomplete"
+
+            all_review = tuple(dict.fromkeys([*review_flags, *fusion.review_reasons]))
+            requires_review = bool(
+                all_review
+                or details.contradictions
+                or fusion.contradictory
+                or details.requires_review
+                or priority_score is None
+            )
+            all_reasons = tuple(
+                dict.fromkeys([*analysis.reasons, *fusion.assessment.reasons, *prio_reasons])
+            )
+            return {
+                "schema_version": 1,
+                "disaster_id": snap.disaster_id,
+                "event_id": snap.event_id,
+                "incident_id": snap.incident_id,
+                "input_version": snap.input_version,
+                "incident_version": snap.incident_version,
+                "evidence_revision": snap.evidence_revision,
+                "snapshot_fingerprint": snap.fingerprint,
+                "computed_at": as_of,
+                "nlp_version": sos_mod.RULE_VERSION,
+                "evidence_version": ev_mod.FUSION_VERSION,
+                "priority_version": priority_version,
+                "needs": analysis.needs,
+                "categories": details.categories,
+                "urgency_score": urgency,
+                "confidence_score": confidence,
+                "priority_score": priority_score,
+                "score_min": score_min,
+                "score_max": score_max,
+                "people_estimate": people_est,
+                "emergency_review": emergency_review,
+                "requires_review": requires_review,
+                "unknown_fields": details.unknown_fields,
+                "contradictions": details.contradictions,
+                "review_reasons": all_review,
+                "missing_inputs": missing_inputs,
+                "reasons": all_reasons,
+                "proposed_group_id": proposed_group,
+                "grouping_candidates": tuple(candidates),
+                "limitations": details.limitations,
+            }
+
+        raw = self.runner.run(execute_pipeline, timeout_seconds=timeout)
+        return ValidatedIntelligenceResult.model_validate(raw)
+
+    def __call__(self, item: AnalysisInput) -> Assessment:
+        return self.analyze_snapshot(item).to_assessment()
+
+
+def analyze(item: AnalysisInput) -> Assessment:
+    """Default worker --adapter backend.engine_adapter:analyze entrypoint."""
+    return ArpitIntelligenceAdapter(Settings())(item)
+
+
+@dataclass(frozen=True)
+class ZoneTelemetryInput:
+    zone_id: UUID
+    zone_version: int
+    evidence_revision: int
+    population_estimate: int | None
+    hazard_severity: float | None
+    connectivity_estimate: float | None
+    connectivity_status: Literal["unknown", "confirmed_loss", "degraded", "connected"]
+    report_count: int
+    observed_at: datetime | None
+    evidence_coverage: float | None
+
+    @property
+    def snapshot_dict(self) -> dict[str, Any]:
+        return {
+            "zone_id": str(self.zone_id),
+            "zone_version": self.zone_version,
+            "evidence_revision": self.evidence_revision,
+            "population_estimate": self.population_estimate,
+            "hazard_severity": self.hazard_severity,
+            "connectivity_estimate": (
+                None if self.connectivity_status == "unknown" else self.connectivity_estimate
+            ),
+            "connectivity_status": self.connectivity_status,
+            "report_count": self.report_count,
+            "observed_at": (
+                self.observed_at.astimezone(UTC).isoformat(timespec="microseconds")
+                if self.observed_at
+                else None
+            ),
+            "evidence_coverage": self.evidence_coverage,
+        }
+
+
+def assess_zones_adapter(
+    zones_input: tuple[ZoneTelemetryInput, ...],
+    *,
+    as_of: datetime,
+    settings: Settings | None = None,
+    runner: BoundedEngineRunner | None = None,
+    loader: Any = _load,
+    reference: tuple[int, int, str] | None = None,
+) -> tuple[ValidatedZoneOutput, ...]:
+    """Run Arpit's silent-zone assessment without coercing missing connectivity to loss/safety."""
+    cfg = settings or Settings()
+    exec_runner = runner or BoundedEngineRunner(cfg.engine_concurrency)
+    sz_mod = loader("decision_engine.silent_zones")
+    cutoff = as_of.astimezone(UTC)
+
+    ref_obj = (
+        sz_mod.ReportingReference(
+            population=reference[0], reports=reference[1], source_ref=reference[2]
+        )
+        if reference
+        else None
+    )
+    observations = []
+    by_zone = {}
+    for z in zones_input:
+        by_zone[z.zone_id] = z
+        if z.connectivity_status == "unknown":
+            conn = None
+        elif z.connectivity_status == "confirmed_loss":
+            conn = 0.0 if z.connectivity_estimate is None else min(z.connectivity_estimate, 0.20)
+        else:
+            conn = z.connectivity_estimate
+        observations.append(
+            sz_mod.ZoneObservation(
+                village_id=z.zone_id,
+                population_estimate=z.population_estimate,
+                hazard_severity=z.hazard_severity,
+                connectivity_estimate=conn,
+                report_count=z.report_count,
+                observed_at=z.observed_at.astimezone(UTC) if z.observed_at else None,
+                reference=ref_obj,
+            )
+        )
+
+    def execute():
+        return sz_mod.review_zones(tuple(observations), as_of=cutoff)
+
+    reviews = exec_runner.run(execute, timeout_seconds=cfg.engine_timeout_seconds)
+    if len(reviews) != len(zones_input):
+        raise PermanentFailure("Zone review count mismatch")
+    results = []
+    for rev in reviews:
+        zid = rev.observation.village_id
+        src = by_zone.get(zid)
+        if src is None:
+            raise PermanentFailure("Unexpected zone_id from silent-zone engine")
+        fp = hashlib.sha256(canonical_json(src.snapshot_dict)).hexdigest()
+        reasons = list(rev.reasons)
+        if src.connectivity_status == "unknown":
+            reasons.append("Connectivity data unavailable (distinct from confirmed loss)")
+        if src.evidence_coverage is not None:
+            reasons.append(f"Evidence coverage {src.evidence_coverage:.2f}")
+        results.append(
+            ValidatedZoneOutput.model_validate(
+                {
+                    "schema_version": 1,
+                    "zone_id": zid,
+                    "zone_version": src.zone_version,
+                    "evidence_revision": src.evidence_revision,
+                    "algorithm_version": rev.version,
+                    "snapshot_fingerprint": fp,
+                    "observed_at": cutoff,
+                    "classification": rev.classification,
+                    "estimated_risk": rev.investigation_priority,
+                    "confidence": src.evidence_coverage,
+                    "freshness": rev.freshness,
+                    "outreach_candidate": rev.outreach_candidate,
+                    "suspected_unmet_demand": bool(
+                        rev.outreach_candidate or rev.investigation_priority in ("urgent", "high")
+                    ),
+                    "reports_per_1000": rev.reports_per_1000,
+                    "expected_reports": rev.expected_reports,
+                    "anomaly_score": rev.anomaly_score,
+                    "missing_information": rev.missing_information,
+                    "reason_codes": tuple(dict.fromkeys(reasons)),
+                    "recommended_action": rev.verification_task,
+                }
+            )
+        )
+    return tuple(results)
+
+
+class ValidatedAllocationRecommendation(Model):
+    incident_id: UUID
+    resource_id: UUID
+    unit: Literal["piece", "mL", "g"]
+    quantity: StrictInt = Field(gt=0)
+    reasons: tuple[str, ...] = Field(min_length=1)
+
+
+def recommend_allocations_adapter(
+    demands_rows: tuple[dict[str, Any], ...],
+    stock_rows: tuple[dict[str, Any], ...],
+    *,
+    reachable_incidents: frozenset[UUID] | None = None,
+    capacity: int | None = None,
+    unit_loads: tuple[tuple[str, int], ...] = (),
+    settings: Settings | None = None,
+    runner: BoundedEngineRunner | None = None,
+    loader: Any = _load,
+) -> tuple[tuple[ValidatedAllocationRecommendation, ...], tuple[dict[str, Any], ...]]:
+    """Run Arpit's allocation planner with strict unit matching and stock conservation checks."""
+    cfg = settings or Settings()
+    exec_runner = runner or BoundedEngineRunner(cfg.engine_concurrency)
+    alloc_mod = loader("decision_engine.allocation")
+    if_mod = loader("decision_engine.interfaces")
+
+    sku_meta: dict[str, tuple[UUID, str]] = {}
+    stock_objs = []
+    avail_map: dict[str, int] = {}
+    for row in stock_rows:
+        sku = f"{row['resource_id']}:{row['unit']}"
+        sku_meta[sku] = (UUID(str(row["resource_id"])), row["unit"])
+        st = alloc_mod.available_stock(sku, row["on_hand"], row["reserved"])
+        stock_objs.append(st)
+        avail_map[sku] = st.available
+
+    demand_objs = []
+    req_meta = []
+    for row in demands_rows:
+        sku = f"{row['resource_id']}:{row['unit']}"
+        sku_meta.setdefault(sku, (UUID(str(row["resource_id"])), row["unit"]))
+        inc_id = UUID(str(row["incident_id"]))
+        gross = if_mod.Demand(
+            village_id=inc_id,
+            sku=sku,
+            quantity=row["gross_quantity"],
+            priority=if_mod.Priority(row["priority_score"], tuple(row["reasons"])),
+        )
+        net = alloc_mod.outstanding_demand(
+            gross, reserved=row["reserved_quantity"], fulfilled=row["fulfilled_quantity"]
+        )
+        if net.quantity > 0:
+            demand_objs.append(net)
+            req_meta.append(
+                alloc_mod.RequestInfo(
+                    village_id=inc_id,
+                    sku=sku,
+                    waiting_minutes=row["waiting_minutes"],
+                    emergency_review=bool(row["emergency_review"]),
+                )
+            )
+
+    if not demand_objs:
+        return (), ()
+
+    constraints = alloc_mod.Constraints(
+        requests=tuple(req_meta),
+        reachable=reachable_incidents,
+        capacity=capacity,
+        unit_loads=unit_loads,
+    )
+
+    def execute():
+        return alloc_mod.plan_allocations(
+            tuple(demand_objs), tuple(stock_objs), method="priority", constraints=constraints
+        )
+
+    plan = exec_runner.run(execute, timeout_seconds=cfg.engine_timeout_seconds)
+    used_per_sku: dict[str, int] = {}
+    recs = []
+    for a in plan.recommendations:
+        res_id, unit = sku_meta[a.sku]
+        used_per_sku[a.sku] = used_per_sku.get(a.sku, 0) + a.quantity
+        if a.quantity <= 0 or used_per_sku[a.sku] > avail_map.get(a.sku, 0):
+            raise PermanentFailure("Allocation output violated stock conservation")
+        recs.append(
+            ValidatedAllocationRecommendation(
+                incident_id=a.village_id,
+                resource_id=res_id,
+                unit=unit,
+                quantity=a.quantity,
+                reasons=a.reasons,
+            )
+        )
+    escalations = tuple(
+        {
+            "incident_id": str(o.demand.village_id),
+            "sku": o.demand.sku,
+            "unmet": o.unmet,
+            "critical": o.critical,
+            "reachable": o.reachable,
+            "reasons": list(o.reasons),
+        }
+        for o in plan.escalations
+    )
+    return tuple(recs), escalations

@@ -72,6 +72,20 @@ ZoneObservation, StockSnapshot, Recommendation and RouteResult are validation mo
 
 The processing adapter returns one assessment per input with schema_version, category, summary, confidence? and priority?. Persist provenance (event_id, input_version, job_id, processed_at). Incident history adds incident_id and version. The immutable input reference is the scoped event plus input_version (one more than grouping version). Group changes invalidate applicability. Never auto-create an incident from model output.
 
+### Arpit intelligence & decision-engine adapters (`backend/engine_adapter.py`, `backend/assessments.py`)
+
+- **Integrated package versions**: `intelligence.sos` (`RULE_VERSION="sos-en-v1"`), `intelligence.classifier` (`VERSION="synthetic-en-tfidf-v1"`), `intelligence.evidence` (`FUSION_VERSION="source-decay-v1"`, `STALE_AFTER=12h`), `decision_engine.priority` (`PRIORITY_VERSION="proposal-priority-v1"`), `decision_engine.silent_zones` (`ZONE_VERSION="reporting-gap-v1"`, `STALE_AFTER=12h`), `decision_engine.allocation`, and `decision_engine.routing` (`networkx==3.7`, `STALE_AFTER=6h`).
+- **Contract alignments & bounds**:
+  - Backend intake `SOS.text` allows `1..4096` characters while `intelligence.sos` enforces `MAX_TEXT=4000`; inputs exceeding `4000` characters move the processing job to `manual_review` (`PermanentFailure`) while preserving the accepted report.
+  - Normalized `urgency_score`, `confidence_score`, and `priority_score` stay separated in `[0.0, 1.0]` (`decision_engine.priority` `0..100` scores divide by `100.0`). Missing or incomplete priority factors keep `priority_score = None` alongside bounds/urgency and surface `emergency_review=true` instead of coercing unknowns to `0`.
+  - Counts `>= suspicious_people_threshold` (`10000` default) stay persisted with `requires_review=true` rather than auto-committing demand.
+  - Execution uses `BoundedEngineRunner` (`engine_timeout_seconds=10.0`, `engine_concurrency=4`); timed-out threads keep holding their semaphore slot until exit so saturated engines yield `EngineBusyError` (`retryable_failure`) without spawning unbounded threads.
+- **Coordinator intelligence, override, zone & allocation routes (`/api/disasters/{disaster_id}`)**:
+  - `GET /incidents/{incident_id}/assessment` -> `IncidentAssessmentView` (live `incident_version`, `evidence_revision`, separate scores, active `override`, full `history`).
+  - `POST /incidents/{incident_id}/override` -> `OverrideRequest` (`schema_version`, `request_id`, `expected_version`, `reason`, `urgency_score`, `confidence_score`, `priority_score`, `people_estimate`, `emergency_review`, `zone_id`, `source_evidence_ids`) returning updated `IncidentAssessmentView`; rejects stale versions with `409 stale_version`.
+  - `PUT /zones/{zone_id}/telemetry`, `POST /zones/assess`, and `GET /zones/assessments` (`ZoneAssessmentView` preserving `connectivity_status='unknown'` separately from `confirmed_loss`, and marking prior assessments `stale=true` upon new telemetry).
+  - `GET /allocation-snapshot` -> advisory `AllocationSnapshotView` and `POST /allocations/propose` -> versioned plan persisted with staleness invalidation before `operations` approval (`POST /allocations`).
+
 ## Subsequent integrations and extended records
 
 - **Batch synchronization (`POST /api/sync`)** accepts `{schema_version: 1, disaster_id, batch_id, events}` with 1–50 items (`ReportItem` or `DeliveryItem` with `event_type: "delivery"`). Malformed envelopes or duplicate top-level keys return `422 invalid_request` with zero writes; valid envelopes process each item in an independent `BEGIN IMMEDIATE` transaction and return ordered `results` with `{index, event_id, status, error_code, received_at, job_id, server_ref, retry_after_seconds, clock_suspect, evidence_status}`. Statuses are `accepted`, `duplicate`, `conflict`, `invalid`, `retryable_error`, `authentication_required` and `pending_dependency`. Guests must supply a client-generated 64-hex `capability_token` per `ReportItem` so lost acknowledgements can recover safely. Delivery items require an active authenticated volunteer/coordinator session.

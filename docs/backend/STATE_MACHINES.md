@@ -42,6 +42,33 @@ New SOS events do not create incidents. Multiple reports may share one incident.
 
 Exact `request_id` replay by the same coordinator on the same incident with matching payload returns the recorded historical `Phase` snapshot without reapplying state changes. Changed actor, incident or payload returns `409 conflict`.
 
+## Versioned intelligence, override and silent-zone lifecycles (0005)
+
+### Report assessment history (`report_intelligence.status`)
+
+```
+claim(job) + AnalysisSnapshot(input_version, incident_version, evidence_revision, snapshot_fingerprint)
+   ├── [malformed/out-of-range AI output / >4000 char NLP limit] ──► job: manual_review (no report_intelligence row; SOS preserved)
+   ├── [engine unavailable / timeout / busy slot] ─────────────────► job: retryable_failure (exponential backoff -> manual_review after max_attempts)
+   └── [valid output] ──► check incidents.version > snapshot.incident_version OR cur_state.evidence_revision > snapshot.evidence_revision OR status != 'open'
+            ├── true  ──► insert report_intelligence(status='superseded'), audit job.superseded; current state untouched
+            └── false ──► mark prior active row 'superseded', insert report_intelligence(status='active'), audit job.completed
+```
+
+SQLite trigger `protect_report_intel_state` forbids reverting `superseded -> active`.
+
+### Human override & staleness (`incident_intelligence_state`)
+
+- Initial state has `override_id = NULL`, `stale = 0`, `override_stale = 0`.
+- Authorized coordinator `POST /incidents/{incident_id}/override` with matching `expected_version == incidents.version` increments `incidents.version`, appends an immutable `human_overrides` row, sets `override_id`, and clears `stale = 0`, `override_stale = 0`, `requires_review = 0`.
+- Regrouping (`PUT .../incidents`) or correction resolution calls `mark_incident_stale(...)`: sets `stale = 1`, `requires_review = 1`, increments `evidence_revision`, and sets `override_stale = 1` whenever `override_id IS NOT NULL` (leaving human numbers intact).
+- Non-obsolete AI completion when `override_id IS NOT NULL` sets `override_stale = 1` and `requires_review = 1` without replacing the human override's `urgency_score`, `confidence_score`, `priority_score`, or `people_estimate`; an obsolete pre-override AI job is archived as `superseded` without flipping `override_stale`.
+
+### Silent-zone & allocation plan staleness
+
+- `zone_assessments.stale`: `0` on creation -> `1` (one-way trigger `protect_zone_assessment_stale`) when new telemetry is uploaded (`PUT /zones/{zone_id}/telemetry`). Calling `POST /zones/assess` writes a new assessment (`stale = 0`) preserving historical rows.
+- `allocation_plan_states.stale`: `0` on `POST /allocations/propose` -> `1` with `stale_reason` whenever `mark_incident_stale(...)` marks a referenced incident after regrouping or correction resolution; `operations.approve(...)` rejects stale plans with `409 stale_version`.
+
 ## Processing
 
 | Current | Condition | Next and effects |

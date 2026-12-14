@@ -6,9 +6,10 @@ from sqlalchemy import and_, select, update
 from sqlalchemy.orm import aliased
 
 from backend.errors import Problem
-from backend.persistence.v1 import jobs, reports
+from backend.persistence.v1 import jobs, links, reports
 from backend.persistence.v3 import capabilities
 from backend.persistence.v4 import events
+from backend.persistence.v5 import incident_intelligence_state
 
 
 def lookup(s, scope, event):
@@ -98,6 +99,36 @@ def resolve(s, scope, event, at):
             else events.c.event_id == event
         )
         block(s, scope, affected, "review", reason)
+    elif parent.root_id:
+        root_link = s.execute(
+            select(links.c.incident_id)
+            .filter_by(disaster_id=scope, event_id=parent.root_id)
+            .order_by(links.c.version.desc())
+            .limit(1)
+        ).first()
+        if root_link and root_link.incident_id:
+            s.execute(
+                update(incident_intelligence_state)
+                .where(
+                    incident_intelligence_state.c.disaster_id == scope,
+                    incident_intelligence_state.c.incident_id == root_link.incident_id,
+                )
+                .values(
+                    evidence_revision=incident_intelligence_state.c.evidence_revision + 1,
+                    stale=1,
+                    requires_review=1,
+                    updated_at=at,
+                )
+            )
+            s.execute(
+                update(incident_intelligence_state)
+                .where(
+                    incident_intelligence_state.c.disaster_id == scope,
+                    incident_intelligence_state.c.incident_id == root_link.incident_id,
+                    incident_intelligence_state.c.override_id.is_not(None),
+                )
+                .values(override_stale=1)
+            )
 
 
 def drain(s, at, *, scope=None, limit=32):

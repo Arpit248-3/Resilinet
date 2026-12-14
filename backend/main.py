@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
-from backend import incidents, service, synchronization
+from backend import assessments, incidents, service, synchronization
 from backend.config import Settings
 from backend.errors import Problem, error
 from backend.http import Limits
@@ -52,6 +52,7 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     api.include_router(router)
     api.include_router(synchronization.router)
     api.include_router(incidents.router)
+    api.include_router(assessments.router)
     api.state.sync_slots = BoundedSemaphore(settings.sync_concurrency)
     api.state.settings = settings
     api.state.limiter = Limiter()

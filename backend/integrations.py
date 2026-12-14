@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Protocol
 from uuid import UUID
 
@@ -23,12 +24,43 @@ class PermanentFailure(Exception):
     """An adapter has explicitly classified an input as unprocessable."""
 
 
+class EngineUnavailableError(Exception):
+    """An intelligence or decision module is absent or disabled."""
+
+
+class EngineTimeoutError(Exception):
+    """An intelligence or decision call exceeded its configured time limit."""
+
+
+class EngineBusyError(Exception):
+    """Bounded execution capacity is occupied by active or hung engine threads."""
+
+
 def component(probe: Callable[[], bool] | None) -> str:
     # Read a local readiness flag. Never execute the engine on a health request.
     try:
         return "ready" if probe and probe() is True else "degraded"
     except Exception:
         return "degraded"
+
+
+def _can_import(module: str, attr: str) -> bool:
+    try:
+        return hasattr(import_module(module), attr)
+    except Exception:
+        return False
+
+
+def arpit_probes() -> "Probes":
+    """Readiness probes checking Arpit's actual installed intelligence/decision modules."""
+    return Probes(
+        intelligence=lambda: (
+            _can_import("intelligence", "LocalIntelligence")
+            and _can_import("decision_engine", "Phase2Engine")
+        ),
+        routing=lambda: _can_import("decision_engine.routing", "plan_route"),
+        signing=None,
+    )
 
 
 @dataclass(frozen=True)

@@ -359,6 +359,9 @@ def regroup(
                 )
                 .values(status="manual_review", last_error_code="superseded", lease_until=None)
             )
+            from backend.assessments import mark_incident_stale
+
+            mark_incident_stale(session, scope, [old, target], "grouping_changed", at)
             enqueue(session, settings, scope, event, version + 1, at)
             trace(session, scope, "report.regrouped", change, correlation, user)
     return GroupResult(

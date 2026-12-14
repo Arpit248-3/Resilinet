@@ -1,0 +1,65 @@
+# Synthetic English messages, one invented incident per line. ID | labels | paraphrases
+TR01|rescue|Families stranded on the rooftop please rescue them|Need a rescue boat to get families off the roof
+TR02|rescue|We are trapped in a lift send help|Lift jammed people trapped inside
+TR03|rescue|Stranded on an island need a boat|Send boats to evacuate the island
+TR04|rescue|Please evacuate the residents from this valley|Evacuation needed in the valley
+TR05|rescue|Two boys stuck inside a collapsed house|Rescue the boys stuck under the house
+TR06|medical|Worker injured at the factory call an ambulance|Factory injury needs medical aid
+TR07|medical|We ran out of medicine send insulin|Medical supplies needed for patients without insulin
+TR08|medical|Please send a doctor someone is bleeding|Heavy bleeding we need medical help
+TR09|medical|Injuries reported after a crash at the docks|Wounded passengers at the docks need first aid
+TR10|medical|Station guard hurt badly cannot breathe|Guard unconscious ambulance required
+TR11|water|Clean water needed at the stadium|Please bring drinking water to the stadium
+TR12|water|We have run out of bottled water|No water left for drinking
+TR13|water|Supply tank contaminated children thirsty|Thirsty kids need safe drinking water
+TR14|water|Bring water bottles to the camp|Deliver clean water to camp today
+TR15|water|Well dry no water nearby|Water shortage because our well dried up
+TR16|food|Need food packets for the volunteers|Food needed at volunteer base
+TR17|food|Families hungry please deliver rice|Rice supplies needed for hungry residents
+TR18|food|No meals since last night|Send meals we have nothing to eat
+TR19|food|Running out of food and bread|We need bread our food supply is gone
+TR20|food|Please bring emergency rations|Rations needed for forty workers
+TR21|shelter|Need tents for displaced families|Displaced residents require shelter
+TR22|shelter|Roof blown off we need shelter tonight|Looking for a place to sleep tonight
+TR23|shelter|Homeless children sleeping outside|Children without housing need shelter
+TR24|shelter|Bring blankets and tents to the playground|Need dry tents near the playground
+TR25|shelter|Please arrange temporary housing for us|Temporary shelter needed by tenants
+TR26|flood|Water is rising rapidly behind the library|Library flooded by rising water
+TR27|flood|Flood in our village river overflowing|River flood reaching the village
+TR28|flood|Basement flooded after heavy rain|Flooding in basement from rain
+TR29|flood|Dam overflowing houses submerged|Flood water entering houses near dam
+TR30|flood|Fields under water after river burst its banks|Crops submerged by flood
+TR31|road_hazard|Main road blocked by debris|Debris blocking the main road
+TR32|road_hazard|Bridge washed away cannot cross|The bridge is down
+TR33|road_hazard|Highway closed due to landslide|Landslide has blocked the highway
+TR34|road_hazard|Fallen tree across the road|Road impassable due to fallen tree
+TR35|road_hazard|Route to airport closed|Airport road unsafe for traffic
+TR36|connectivity_loss|No signal at our homes|Phone signal gone
+TR37|connectivity_loss|Network down since morning|Mobile service lost
+TR38|connectivity_loss|Internet outage across the district|District internet service unavailable
+TR39|connectivity_loss|Very weak reception calls failing|Phone coverage poor we cannot call
+TR40|connectivity_loss|Cell tower failed network intermittent|Unstable mobile network around tower
+TR41|rescue flood|Flood water rising we are trapped upstairs|Please rescue people stranded upstairs by flooding
+TR42|rescue medical|Rescue needed injured hikers on ridge|Hikers stranded and bleeding send ambulance
+TR43|medical water|Bring medicine and clean water to patients|No drinking water or medicines available here
+TR44|food water|Send food and drinking water to families|Hungry and thirsty we need meals and water
+TR45|food shelter|We need tents and food tonight|No shelter or food for evacuees
+TR46|road_hazard flood|Flood has closed the coastal road|Road flooded near coast and impassable
+TR47|rescue connectivity_loss|Trapped inside tunnel phone signal weak|No network in tunnel need rescue
+TR48|medical shelter|Displaced families need medicine|Doctor needed for injured homeless residents
+TR49|road_hazard connectivity_loss|Network outage and bridge closed near mine|Mine road blocked phone service down
+TR50|water shelter|Send tents and water bottles for campers|Campers need drinking water and shelter
+TR51||There is no flood here|No flooding reported
+TR52||Injury prevention class starts today|First aid training for injury prevention
+TR53||Rescue drill completed this morning|Team training for rescue exercise
+TR54||No one was hurt or injured|There are no injuries reported
+TR55||Mobile network working well|Phone service restored
+TR56||The bridge is open to traffic|Road clear and safe now
+TR57||Food and water already delivered|We have enough water and food
+TR58||The rescue boat is in a movie|Film about a rescue mission
+TR59||Can we meet for lunch tomorrow|See you at lunch
+TR60||Flood of emails in my inbox|My inbox is flooded with messages
+TR61||No need for shelter|Shelter no longer required
+TR62||Please update the weekly schedule|Meeting moved to next week
+TR63||No rescue required everyone safe|Everyone is safe we do not need rescue
+TR64||An article on flood insurance|Reading news about insurance

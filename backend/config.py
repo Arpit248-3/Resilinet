@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     body_bytes: int = Field(32768, ge=1024, le=262144)
     lease_seconds: int = Field(60, ge=1, le=3600)
     max_attempts: int = Field(5, ge=1, le=20)
+    engine_timeout_seconds: float = Field(10.0, ge=0.05, le=120.0)
+    engine_concurrency: int = Field(4, ge=1, le=32)
+    suspicious_people_threshold: int = Field(10000, ge=1, le=10000000)
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
 
     @model_validator(mode="after")

@@ -222,3 +222,42 @@ Observed results:
 | 10-state offline honesty progression | `test_honest_ten_state_progression` |
 
 Arpit's React PWA on separate root `origin/main` (`645ae1c`, `frontend/`) was inspected at source/contract level (`outbox.ts`, `api/sync.ts`, `api/contracts.ts`, `components/SyncPanel.tsx`, `contracts/openapi.yaml`, `contracts/events.py`); Arpit's Playwright suite (`frontend/tests/*.spec.ts`) was not executed in this checkout because `frontend/` lives on `origin/main` and targets `/api/v1/sync/events`. Browser-level IndexedDB verification here executed `contracts/sync-client.mjs` and `browser_tests/fixture.html` against live FastAPI/SQLite in Chromium (`6/6` passing).
+
+## Intelligence & decision-engine integration gate on 14 December 2026
+
+Continuing from `77a46f7` with migration `0005` (`backend/persistence/v5.py`) and integrated `intelligence/`, `decision_engine/`, and `datasets/`:
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
+$env:UV_LINK_MODE = 'copy'
+uv run --locked --group browser ruff check backend migrations tests browser_tests
+uv run --locked --group browser ruff format --check backend migrations tests browser_tests
+uv run --locked pytest -q --tb=short
+uv run --locked --group browser pytest -q --tb=short browser_tests
+uv run --locked python -m pytest -q intelligence/tests decision_engine/tests/test_priority.py decision_engine/tests/test_silent_zones.py decision_engine/tests/test_allocation.py decision_engine/tests/test_routing.py
+```
+
+Observed results:
+- `ruff check`: `All checks passed!`
+- `ruff format`: `56 files left unchanged`
+- Backend suite (`tests/`): **107 passed, 0 failed, 0 skipped in 58.32s**
+- Chromium Playwright IndexedDB suite (`browser_tests/`): **6 passed, 0 failed, 0 skipped in 7.98s**
+- Arpit intelligence & decision-engine suites (`intelligence/tests` + `test_priority.py`, `test_silent_zones.py`, `test_allocation.py`, `test_routing.py`): **181 passed, 0 failed, 0 skipped in 0.84s** (`networkx==3.7` resolved via `uv.lock`; `decision_engine/tests/test_simulation.py` was not included in the pass run because collecting it fails with `ModuleNotFoundError: No module named 'yaml'` since `pyyaml` and `jsonschema` are optional simulation dependencies outside the backend lockfile).
+- Isolated CLI & migration drill (`0001` through `0005` `alembic upgrade`, `alembic current`, `alembic check`, `seed`, `bootstrap`, `review`, `prune-access`, `backup`, `restore`): observed `0005 (head)`, `No new upgrade operations detected.`, and `HEAD=0005 ready=ready tables=42 paths=32`.
+
+### Intelligence & decision-engine mandatory test mapping
+
+| Scenario | Test and observed evidence |
+| --- | --- |
+| Valid output from Arpit's actual module & probes | `test_valid_arpit_intelligence_and_probes` |
+| Invalid / malformed output, negative counts, out-of-range scores, >4000-char NLP limit | `test_malformed_negative_out_of_range_and_long_text` |
+| Missing fields stay unknown & high urgency with low confidence stays surfaced | `test_missing_fields_stay_unknown_and_high_urgency_low_confidence` |
+| Engine exception after SOS ingestion, timeout, unavailable engine, unstoppable slot saturation, retry exhaustion -> manual_review | `test_timeout_unstoppable_slot_unavailable_and_exhaustion`, `test_malformed_negative_out_of_range_and_long_text` |
+| Worker crash/restart during analysis & stale worker fence | `test_worker_crash_restart_and_stale_worker_fence` |
+| Old assessment finishing after newer assessment / stale worker rejected cleanly (`superseded`) | `test_old_assessment_finishing_after_newer_assessment` |
+| Conflicting observations, suspicious people estimate (`>= 10000`), grouping proposals | `test_conflicting_reports_suspicious_estimate_and_grouping_proposals` |
+| Silent zones: missing connectivity vs confirmed loss, unavailable engine, stale after new telemetry | `test_silent_zones_missing_vs_confirmed_unavailable_and_stale` |
+| Human override preserved against obsolete pre-override and newer AI runs + staleness signaling | `test_human_override_preserved_against_obsolete_and_newer_ai` |
+| Reversible grouping invalidating proposed allocation plans while preserving dispatched assignments | `test_reversible_grouping_invalidates_plans_and_preserves_dispatched_tasks` |
+| Multiple related reports not duplicating demand & end-to-end propose-to-approve compatibility | `test_correlated_reports_and_propose_to_approve_compatibility` |
+| Malicious instructions in SOS text not triggering privileged operations | `test_malicious_prompt_injection_no_privileged_effects` |

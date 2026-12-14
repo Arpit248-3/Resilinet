@@ -196,6 +196,14 @@ def test_query_plans(engine):
             "incident_transitions WHERE disaster_id=? AND incident_id=? AND version=?",
             "sqlite_autoindex_incident_transitions",
         ),
+        (
+            "report_intelligence WHERE disaster_id=? AND incident_id=? AND status=?",
+            "ix_report_intel_incident",
+        ),
+        (
+            "zone_assessments WHERE disaster_id=? AND zone_id=? AND stale=? ORDER BY computed_at",
+            "ix_zone_assessments_zone",
+        ),
     ]
     with engine.connect() as conn:
         for fragment, index in checks:

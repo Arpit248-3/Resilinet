@@ -1,0 +1,202 @@
+{
+  "version": "flood-v1",
+  "as_of": "2026-12-14T09:00:00Z",
+  "villages": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Willow Bend",
+      "population_estimate": 730,
+      "hazard_severity": 0.8,
+      "connectivity_estimate": 0.72,
+      "location": {
+        "latitude": 12.91,
+        "longitude": 77.52
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Reed Crossing",
+      "population_estimate": 450,
+      "hazard_severity": 0.95,
+      "connectivity_estimate": 0.05,
+      "location": {
+        "latitude": 12.92,
+        "longitude": 77.53
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Mill Bank",
+      "population_estimate": 1100,
+      "hazard_severity": 0.65,
+      "connectivity_estimate": 0.82,
+      "location": {
+        "latitude": 12.93,
+        "longitude": 77.54
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Silt Hollow",
+      "population_estimate": 280,
+      "hazard_severity": 0.88,
+      "connectivity_estimate": 0.12,
+      "location": {
+        "latitude": 12.94,
+        "longitude": 77.55
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "High Meadow",
+      "population_estimate": 620,
+      "hazard_severity": 0.25,
+      "connectivity_estimate": 0.75,
+      "location": {
+        "latitude": 12.95,
+        "longitude": 77.56
+      }
+    }
+  ],
+  "reports": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "village_id": "00000000-0000-4000-8000-000000000001",
+      "text": "Four people trapped on a roof. Water is rising.",
+      "locale": "en-IN",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "status": "received"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "village_id": "00000000-0000-4000-8000-000000000003",
+      "text": "Drinking water has run out near the mill.",
+      "locale": "en-IN",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "status": "triaged"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "village_id": "00000000-0000-4000-8000-000000000005",
+      "text": "Twenty residents need food at the school.",
+      "locale": "en-IN",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "status": "received"
+    }
+  ],
+  "potential_silent_zone_ids": [
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000004"
+  ],
+  "inventory": [
+    {
+      "depot_id": "00000000-0000-4000-8000-000000000006",
+      "sku": "water_pack",
+      "on_hand": 18,
+      "reserved": 0
+    },
+    {
+      "depot_id": "00000000-0000-4000-8000-000000000006",
+      "sku": "food_box",
+      "on_hand": 10,
+      "reserved": 0
+    }
+  ],
+  "depot": {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "name": "North Depot",
+    "location": {
+      "latitude": 12.9,
+      "longitude": 77.51
+    }
+  },
+  "shelter": {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "name": "Ridge Shelter",
+    "location": {
+      "latitude": 12.96,
+      "longitude": 77.57
+    },
+    "capacity": 60
+  },
+  "roads": [
+    {
+      "id": "00000000-0000-4000-8000-000000000201",
+      "source_node_id": "00000000-0000-4000-8000-000000000006",
+      "destination_node_id": "00000000-0000-4000-8000-000000000001",
+      "distance_m": 600,
+      "hazard_severity": 0.9,
+      "blocked": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000202",
+      "source_node_id": "00000000-0000-4000-8000-000000000006",
+      "destination_node_id": "00000000-0000-4000-8000-000000000003",
+      "distance_m": 1700,
+      "hazard_severity": 0.18,
+      "blocked": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000203",
+      "source_node_id": "00000000-0000-4000-8000-000000000003",
+      "destination_node_id": "00000000-0000-4000-8000-000000000001",
+      "distance_m": 800,
+      "hazard_severity": 0.25,
+      "blocked": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000204",
+      "source_node_id": "00000000-0000-4000-8000-000000000001",
+      "destination_node_id": "00000000-0000-4000-8000-000000000002",
+      "distance_m": 700,
+      "hazard_severity": 0.7,
+      "blocked": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000205",
+      "source_node_id": "00000000-0000-4000-8000-000000000003",
+      "destination_node_id": "00000000-0000-4000-8000-000000000004",
+      "distance_m": 1100,
+      "hazard_severity": 0.95,
+      "blocked": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000206",
+      "source_node_id": "00000000-0000-4000-8000-000000000003",
+      "destination_node_id": "00000000-0000-4000-8000-000000000005",
+      "distance_m": 1300,
+      "hazard_severity": 0.15,
+      "blocked": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000207",
+      "source_node_id": "00000000-0000-4000-8000-000000000005",
+      "destination_node_id": "00000000-0000-4000-8000-000000000004",
+      "distance_m": 900,
+      "hazard_severity": 0.4,
+      "blocked": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000208",
+      "source_node_id": "00000000-0000-4000-8000-000000000005",
+      "destination_node_id": "00000000-0000-4000-8000-000000000007",
+      "distance_m": 400,
+      "hazard_severity": 0.1,
+      "blocked": false
+    }
+  ],
+  "blockage_reports": [
+    {
+      "id": "00000000-0000-4000-8000-000000000301",
+      "road_id": "00000000-0000-4000-8000-000000000201",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "source": "field_team"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000302",
+      "road_id": "00000000-0000-4000-8000-000000000205",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "source": "field_team"
+    }
+  ]
+}
