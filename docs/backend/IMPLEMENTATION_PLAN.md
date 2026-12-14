@@ -1,5 +1,7 @@
 # Backend implementation order
 
+Stages 0–7 now share history with Arpit's frontend and engines. Stage 8 adds the connected desk, guest adapter, read-only dashboard and reconciliation, and a seeded exercise. Stage 9 checks clean installation, failure recovery, scoped access, actual browser behavior and delivery. The [verification report](FINAL_VERIFICATION.md) and [handoff](HANDOFF.md) supersede the historical open steps below.
+
 1. **Verified in 747256f.** Establish versioned SQL storage, explicit migrations and recovery. Implement authenticated scoped SOS writes, immutable intake, replay safety, fenced database jobs and honest dependency health. Gate on crash, contention, migration, isolation, rollback, privacy and restoration tests.
 2. **Verified in 4a1049d.** Scoped account provisioning, revocation, guest status and private object filters are implemented.
 3. **Synchronization & incident lifecycle stage.** Completed at `77a46f7` with `0004`, `POST /api/sync`, canonical SHA-256 fingerprinting, out-of-order correction dependency resolution, explicit versioned incident state transitions, `GET /sync/queue`, 10-state offline honesty mapping, `contracts/sync-client.mjs`, and Chromium IndexedDB tests (`browser_tests/`).

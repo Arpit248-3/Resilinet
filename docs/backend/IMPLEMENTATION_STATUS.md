@@ -1,5 +1,9 @@
 # Implementation status
 
+## Current integrated build
+
+The entries below describe earlier milestones. The current branch `integration/full-system` includes SQLite 0008, 82 OpenAPI paths, React guest, coordinator and volunteer flows, the Python engines, explicit exercise data and reconciliation. See [verification](FINAL_VERIFICATION.md), [startup](HANDOFF.md) and [contracts](INTEGRATION_CONTRACTS.md). Only the connected build uses the operational endpoints. The default PWA remains a separate exercise.
+
 ## Discovery on 14 December 2026 (India)
 
 The selected workspace had no files or Git metadata. Git advertised no refs before cloning. After cloning https://github.com/Arpit248-3/Resilinet.git and fetching, main was unborn, all-ref commit count was zero, no remote heads, tags or PRs existed and GitHub returned 409 for commits. The integration base is an independent root on himanshu/backend-integration. No local modifications, project instructions or teammate code needed merging. No push is authorized at this stage.

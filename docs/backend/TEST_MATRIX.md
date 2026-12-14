@@ -1,5 +1,24 @@
 # Test matrix
 
+## Integration gate
+
+The [final run](FINAL_VERIFICATION.md) supersedes historical path counts and integration availability. Default pytest discovery spans `tests/`, `backend/tests/`, `decision_engine/tests/`, and `intelligence/tests/`. Verified totals across all suites on `integration/full-system`:
+
+- **Default `pytest` (`uv run --locked pytest -q --tb=short`)**: **382 passed, 0 failed, 0 skipped** (`198.34s`: `146` `tests/`, `32` `backend/tests/`, `114` `decision_engine/tests/`, `90` `intelligence/tests/`). Note: isolated `tests/test_worker.py` passed `10/10` (`14.13s`).
+- **Chromium connected acceptance & IndexedDB (`uv run --locked --group browser pytest -q --tb=short browser_tests`, connected `dist/`)**: **7 passed, 0 failed, 0 skipped** (`42.23s`: `6` `test_sync_browser.py` + `1` `test_acceptance.py` with live Uvicorn, SQLite `0008`, workers, restart, and backup/restore).
+- **Frontend build & Playwright (`frontend/` `npm.cmd test`)**: **32 passed, 0 failed, 0 skipped** (`49.8s`, including `tsc --noEmit` and `vite build`).
+- **Combined passing total**: **421 passed, 0 failed, 0 skipped**.
+- **Loopback load & crash recovery (`uv run --locked --with psutil python -m tests.load_exercise --seconds 2`)**: **662 persisted reports, 662 completed jobs, 0 discrepancies** across 10/50/100 surges, 500-event 20-client server+worker restart, sustained traffic, and `reconciliation.check`.
+
+| Case | Test |
+| --- | --- |
+| Cross-operation dashboard isolation, non-additive report evidence, stale zone race, 20-way allocation race, competing incident transitions, partial delivery -> receipt verify -> reconciliation | `tests/test_integration.py` (`test_snapshot`, `test_late_zone_assessment`, `test_twenty_competing_allocations`, `test_competing_transitions`, `test_execution`, `test_lease_and_orphan_checks`) |
+| Abrupt `os._exit(77)` crash recovery across 7 intake & worker lease boundaries | `tests/test_recovery_faults.py` (`test_abrupt_exit`) |
+| Connected React PWA citizen offline capture, multi-tab sync, AI intake, regrouping, override, silent zones, reservation, dynamic route hazards/clearance, partial delivery, Ed25519 verification, restart, backup/restore | `browser_tests/test_acceptance.py` (`test_citizen_to_receipt`) |
+| Direct delivery replay checking `location`/`reason`/`reconcile_assignment_change` and cross-channel `event_id` collision (`409`) | `tests/test_deliveries_trust.py` (`test_direct_delivery_replay_and_cross_channel_collision`) |
+| Pending field observation blocked from direct promotion (`409`) and `rejected` review blocked from confirmation (`409 evidence_rejected`) | `tests/test_deliveries_trust.py` (`test_pending_observation_cannot_be_replaced_or_rejected_then_confirmed`) |
+| Incident transitions counting only current custody-backed verified owner lines, flagging `obsolete_evidence` after delivery correction/reversal, and clearing on reassessment | `tests/test_deliveries_trust.py` (`test_incident_uses_current_reviewed_custody_only`) |
+
 ## Before implementation
 
 From the workspace root, after an empty clone and git fetch --all --tags

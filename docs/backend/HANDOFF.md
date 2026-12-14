@@ -1,8 +1,58 @@
 # Handoff
 
+## Integrated application · 14 December 2026
+
+Use `integration/full-system`. This revision joins Himanshu's backend through `75f4905` (with Stage 9 integration in `647a411` and delivery/incident edge-case hardening in `aa87b05`) and Arpit's development history through `5c3b015`. See the [verification report](FINAL_VERIFICATION.md), [operational API](INTEGRATION_CONTRACTS.md) and [consistency checks](RECONCILIATION.md). The earlier prototype documents and frozen YAML describe a separate exercise.
+
+### Start a new synthetic drill
+
+Use PowerShell at the repository root with uv and Node 24.14.0. Keep the database outside synced folders. Use a clean private browser profile when changing exercise databases under the same origin. Stop on any failed command.
+
+```powershell
+$env:UV_LINK_MODE = 'copy'
+$dir = Join-Path $env:LOCALAPPDATA ("ResiliNet\exercise-" + [guid]::NewGuid())
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $dir 'venv'
+uv python install 3.13.18
+uv sync --locked --group browser
+$env:RESILINET_DB_PATH = Join-Path $dir 'drill.sqlite3'
+$env:RESILINET_SIGNING_KEY_DIR = Join-Path $dir 'private'
+$env:RESILINET_JWT_KEY = uv run --locked --group browser python -c "import secrets; print(secrets.token_hex(32))"
+$env:RESILINET_DEMO_TOKEN = uv run --locked --group browser python -c "import secrets; print(secrets.token_hex(32))"
+$env:RESILINET_FIELD_PASSWORD = uv run --locked --group browser python -c "import secrets; print(secrets.token_hex(32))"
+uv run --locked --group browser alembic upgrade head
+uv run --locked --group browser alembic current
+uv run --locked --group browser alembic check
+uv run --locked --group browser python -m backend.exercise
+$coordinatorPassword = $env:RESILINET_DEMO_TOKEN
+$fieldPassword = $env:RESILINET_FIELD_PASSWORD
+Remove-Item Env:RESILINET_DEMO_TOKEN,Env:RESILINET_FIELD_PASSWORD
+Push-Location frontend
+npm.cmd ci
+$env:VITE_DISASTER_ID = 'cd5601cb-79ba-4cc4-91c0-7dcaeeee0001'
+npm.cmd run build
+Pop-Location
+$python = Join-Path $env:UV_PROJECT_ENVIRONMENT 'Scripts\python.exe'
+$analysis = Start-Process -WindowStyle Hidden -PassThru $python -ArgumentList '-m','backend.worker','--adapter','backend.engine_adapter:analyze'
+$signer = Start-Process -WindowStyle Hidden -PassThru $python -ArgumentList '-m','backend.receipt_worker'
+& $python -m uvicorn backend.exercise:build --factory --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Keep the same settings on restart. Stop Uvicorn with Ctrl+C. After the drill stop the two worker processes started above and clear the password variables. Keep setup secrets out of shared terminals and logs. Open [Operations](http://127.0.0.1:8000/#operations) or [Citizen SOS](http://127.0.0.1:8000/#citizen). [Swagger](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) come from the same application. Use `demo` with the coordinator password and `field` with the volunteer password.
+
+The full seed refuses an existing operation. It creates three fictional communities, three conflicting and delayed reports linked to one incident, one outreach candidate, 40 water packs against a need of 60, a persistent signing key and a two-path simulated road graph. Reference IDs are deterministic. Commands, keys, timestamps and server results are fresh. Use `--base-only` for the acceptance flow starting before intake. Both seeds require a dedicated development database.
+
+1. Inspect the evidence and zone estimates, recommend an allocation, approve, select the volunteer and reserve. Only execution reserves stock.
+2. Calculate the route, report exercise flooding and recalculate. Block the detour, inspect the no-route result, clear one inspected road and recalculate.
+3. In a separate profile sign in as field, pick up and dispatch. Save 25 pieces and synchronize, then record 5 more offline. Reconnect and choose Sync delivery. Retry the same event.
+4. Refresh as coordinator, inspect outstanding demand and signing, verify the receipt, try the altered copy and check consistency. Incident closure still requires verified field evidence.
+
+The default build without `VITE_DISASTER_ID` remains the fixture exercise (`Remove-Item Env:VITE_DISASTER_ID` before rebuilding if switching back from a drill build). Run the loopback load drill with `uv run --locked --with psutil python -m tests.load_exercise --seconds 2`. The connected desk is sized for this drill. Its controls use the first warehouse, resource and matching depot/village pair on the page. Use explicit IDs through the scoped API for other operations. No live telemetry, automatic road matching or independent handoff verification is implied.
+
+### Earlier milestones and backend-only reference
+
 Himanshu owns the API, storage, authorization, synchronization, execution, audit, integration and backend tests. Arpit owns the React PWA, offline queue, simulations, NLP, evidence, priority, silence, recommendation and routing algorithms. Both review [contracts](INTEGRATION_CONTRACTS.md).
 
-No teammate refs were available at discovery. Fetch before integrating. After `origin/main` (`645ae1c`) appeared as a separate root with Arpit's prototype PWA, `contracts/openapi.yaml`, `intelligence/` and `decision_engine/`, both trees were compared without replacing either history; see [INTEGRATION_CONTRACTS.md](INTEGRATION_CONTRACTS.md) for the exact route and schema differences to reconcile on merge. Never push a partial stage. Keep the adjacent project note and future teammate files intact. See [status](IMPLEMENTATION_STATUS.md), [plan](IMPLEMENTATION_PLAN.md) and [test evidence](TEST_MATRIX.md).
+The integration history preserves both roots. Use the root uv lockfile for the combined Python environment. The requirements files under backend belong to the earlier prototype.
 
 ## First local run on Windows
 
@@ -43,14 +93,14 @@ Use GET /api/health/live for process checks and GET /api/health/ready for traffi
 
 ## Worker and review
 
-The API enqueues work even without intelligence. Run a separate process on the same host using the same RESILINET_DB_PATH. A trusted adapter is required. The following placeholder must be replaced with a real installed module and callable.
+The API enqueues work even without intelligence. Run a separate process on the same host using the same RESILINET_DB_PATH. A trusted adapter is required. The command below selects the bundled adapter.
 
 ```powershell
 uv run --locked python -m backend.worker --adapter backend.engine_adapter:analyze
 uv run --locked python -m backend.maintenance review cd5601cb-79ba-4cc4-91c0-7dcaeeee0001
 ```
 
-The worker polls until stopped or accepts --once. Never run tests.support:fixture_analysis outside isolated tests. Review lists job IDs, attempts, timestamps and fixed error codes only. The operator needs OS-level database access. Distinguish superseded work from failures requiring investigation. Preserve failed rows. A future audited reprocessing action must check current grouping and issue a new applicable input. Do not manually reset fences. Supervise the process and set adapter timeouts below the lease before integration.
+The worker polls until stopped or accepts --once. Never run tests.support:fixture_analysis outside isolated tests. Review lists job IDs, attempts, timestamps and fixed error codes only. The operator needs OS-level database access. Distinguish superseded work from failures requiring investigation. Preserve failed rows. A future audited reprocessing action must check current grouping and issue a new applicable input. Do not manually reset fences. Supervise the process and set adapter timeouts below the lease.
 
 ## Online backup and isolated restore
 
@@ -76,4 +126,4 @@ A same-disk rehearsal protects against neither disk loss nor an infrastructure f
 
 Configure production secrets and HTTPS origins, actual TLS termination, trusted forwarding, shared ingress quotas, encrypted storage, restricted ACLs, monitoring and off-host recovery. Test credential provisioning and review staffing in the target deployment. Disable raw proxy/access logging of request bodies, query strings and credentials. Keep signing private keys outside Git, database, and application logs: set `RESILINET_SIGNING_KEY_DIR` to a restricted non-synced local path (`0o700` dir / `0o600` PEM files) and provision keys explicitly before running workers (`python -m backend.maintenance provision-key <disaster_id>`, `rotate-key`, `revoke-key`); production environments never auto-generate or fall back to default keys.
 
-For offline PWA operation, **offline storage is not offline communication**: an SOS saved locally in IndexedDB cannot reach responders until a functioning communication channel connects to the server. Browser storage eviction (quota pressure, OS cleanup, private/incognito sessions) or physical device loss destroys unsynchronized reports and guest capability secrets; production clients should request `navigator.storage.persist()`, clearly advise citizens of local-only status, and pair with alternative communication channels (mesh/SMS/radio relay) when IP connectivity fails. Similarly, for offline warehouses, **disconnected devices cannot allocate shared warehouse stock without server connectivity**: authoritative reservations, lot adjustments, and execution approvals require server validation under `BEGIN IMMEDIATE`; production support for disconnected depots (preassigned quotas, partitioned stock ownership, and post-reconnect reconciliation protocols) is deferred and must not be assumed present in the MVP. For offline field responders and routing, **stale route snapshots and simulation runs are not live field telemetry**: route validation verifies known graph, mode, mass, and hazard versions without claiming physical road safety or guaranteeing live alert delivery while a volunteer is offline (`map_tiles_status = "unavailable_degraded"` when tile packs are absent; synthetic scenarios require matching `simulation_mode`/`scenario_id`). For delivery receipts and audit integrity: **server-attested Ed25519 receipts (`server_attested`) prove server record integrity and recognized issuer key validity, NOT physical delivery** unless corroborated by independent field evidence; application triggers and audit tables cannot prevent database-administrator tampering, stolen key files, or participant collusion without external KMS/HSM custody and external audit anchoring. Arpit's `intelligence/` and `decision_engine/` modules plus transactional inventory, hazard/routing, and delivery/trust subsystems are integrated (`0008`, `70` OpenAPI paths); Arpit `origin/main` PWA route reconciliation, optional simulation dependencies (`pyyaml`, `jsonschema` for `decision_engine/tests/test_simulation.py`), and production TLS/HSM infrastructure remain open.
+Offline records stay on the device until a connection exists. Protect browser profiles. Eviction or device loss can destroy the only copy. There is no mesh or SMS relay. Shared stock requires a reachable server. Offline routes and maps can become unsafe as conditions change. Confirm changes with local teams. Human review of estimates, physical inventory, road conditions and deliveries remains necessary. See the [release limits](FINAL_VERIFICATION.md).

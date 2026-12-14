@@ -1,5 +1,11 @@
 # Database invariants
 
+## Integrated consistency boundary
+
+Schema 0008 remains unchanged. The operational dashboard authenticates and reads inside one explicit transaction. It uses the latest report link and incident phase and groups custody by resource and warehouse. Outstanding equals confirmed minus delivered, floored at zero. Uncommitted also subtracts reserved and in transit. An estimate never creates confirmed demand. The allocation adapter sends unfulfilled commitments in its reserved input. Mixed-resource cases leave scalar priority demand inputs unknown. Delivery, independent evidence, cryptographic integrity and key trust are separate.
+
+Zone work rechecks observations and prior assessment IDs inside the committing lock. Initial zone association preserves the earlier dated outreach estimate pending reassessment. Regrouping and moving bound evidence invalidate affected zones. Hazard versions invalidate earlier route results including no-path outcomes. Offline delivery confirmations compare canonical fingerprints on replay. See [reconciliation](RECONCILIATION.md).
+
 ## Storage and upgrades
 
 - Alembic 0001 creates operation, user, device, intake, grouping, analysis and audit tables. 0002 adds the operational tables. 0003 adds credentials, sessions, scoped grants, guest capability hashes, security command results, reassignment history, delivery review reasons and immutable review decisions. 0004 adds `sos_events` (canonical SHA-256 fingerprint, dependency/parent/root references, `event_version`, `late` flag, immutable identity triggers) and `incident_transitions` (append-only versioned incident phase transitions, `needs_json`, `evidence_json`, `request_id` idempotency). The revision modules use frozen table definitions in backend/persistence/v1.py, v2.py, v3.py and v4.py. Add a new revision for changes. Do not edit released definitions, stamp an unknown database or recreate tables on startup.

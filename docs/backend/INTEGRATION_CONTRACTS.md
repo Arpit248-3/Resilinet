@@ -1,14 +1,46 @@
-# Shared contract freeze, v1
+# Operational HTTP and engine contracts
 
-No existing clients, signatures, algorithms or schemas were present. This is a proposed joint baseline. Confirm against Arpit's first branch before adoption. Add optional fields only by agreement and test consumers before changing validation. Breaking changes need parallel versions and migration. Implemented routes are enumerated in [status](IMPLEMENTATION_STATUS.md). All other records below are specifications for later stages.
+Use the generated [/openapi.json](http://127.0.0.1:8000/openapi.json) for exact field definitions, unions and constraints. The integrated application serves 82 paths at API version 1.2.0. JSON payloads use integer `schema_version` 1 where specified. [Run the connected build](HANDOFF.md) before using these endpoints. The [reconciliation runbook](RECONCILIATION.md) covers review and corrections.
+
+## Endpoint map
+
+Short operations below use the required UUID query parameter `disaster_id` unless specified otherwise. The matching long form starts with `/api/disasters/{disaster_id}`. Aliases call the same endpoint handler. An actor needs an active session and a live scoped grant unless the operation explicitly permits guests. A volunteer can access only assigned tasks.
+
+| Method and path | Caller and input | Success |
+| --- | --- | --- |
+| GET `/api/health`, `/api/health/ready`, `/api/health/live` | Public, no scope | `Health` or `{status: alive}` for liveness. Readiness can return 503. Prototype `GET /api/v1/health` preserves `getHealth` only. |
+| POST `/api/sos` | Guest with optional capability or scoped member, `SOS` | `Ack`, 202 new or 200 replay |
+| POST `/api/sync` | `Batch` carries its own disaster ID, 1–50 events. Guest secret per report or authenticated actor, field delivery needs authorization | 200 `SyncResponse`, inspect every `Result` before removing any pending item |
+| GET `/api/incidents`, `/api/zones`, `/api/inventory` | Coordinator, `Filter` | Arrays of `Incident`, `Zone` or `Stock` from `backend/dashboard.py` |
+| GET `/api/dashboard` | Coordinator, `Filter` | `Dashboard` with `as_of`, `mode`, `page`, aggregate counts, grouped jobs, assignments, hazards and signatures plus paged reports, incidents, demand, inventory, zones, tasks, deliveries and volunteers |
+| POST `/api/allocate` | Coordinator, `ProposePlanRequest` | Proposed plan ID, version, status, items, stale flag, escalations and medical review flag. No reservation. |
+| POST `/api/hazards` | Citizen, volunteer or coordinator, `HazardObservationRequest` | `HazardObservationResult`. Only a coordinator may decide a restriction. |
+| GET `/api/hazards` | Volunteer or coordinator | Array of `HazardSummaryView` |
+| POST `/api/routes` | Coordinator or assigned volunteer, `assignment_id` query and `RouteCalculateRequest` | `AssignmentRouteView`, including a possible `no_feasible_route` |
+| GET `/api/routes/{assignment_id}` | Coordinator or assigned volunteer | `AssignmentRouteView`, 404 if absent |
+| POST `/api/deliveries` | Assigned volunteer or coordinator with reason as required, `DeliveryConfirmRequest` | `DeliveryDetailView` separates custody, evidence and signature |
+| POST `/api/receipts/verify` | Public, `VerifyReceiptRequest` contains receipt and signature, no scope query | `ReceiptVerifyResponse`. Inspect signature, issuer, record and evidence independently even on HTTP 200. |
+| GET `/api/disasters/{disaster_id}/reconciliation` | Coordinator, path scope | `Report` with bounded findings and total |
+
+`Filter` requires `disaster_id`. Optional `limit` defaults to 25 and accepts 1–50. `offset` defaults to zero and accepts 0–100000. Sort order is fixed, extra parameters fail validation. Each page has one SQLite read transaction. Totals span the entire operation. Later requests can observe new commits. There is no dashboard result cache. The desk stamps the last retrieval, labels offline data and requires online operations for shared stock. The long-form `/dashboard` remains a suppressed public band. Graph and hazard detail lists target small local exercises. Scaling those lists will require pagination.
+
+Confirmed demand counts once per incident and resource. Dashboard `outstanding` deducts delivered units only. `uncommitted` also deducts reserved and in-transit units. The allocation snapshot's historical `outstanding_quantity` means uncommitted need. `fulfilled_quantity` excludes transit. High priority counts open, current assessments at least 0.8. Evidence confidence, urgency and priority use separate nullable ratios. The priority adapter divides a 0–100 engine score by 100. Estimated zone risk is a category, including `urgent`. Unknown people remain null. Stock availability excludes expired and unsuitable lots.
+
+## Prototype boundary
+
+Arpit's `contracts/openapi.yaml`, `contracts/events.py`, SQL design and Python interfaces remain separate prototype contracts. The original fixture console and simulation have no authority over the SQLite ledger. The connected build uses `frontend/src/api/operational.ts`, `fieldDelivery.ts` and the existing outbox. It maps the citizen form into `text`, `captured_at`, optional people, manual landmark and consented coordinate fields. Capture generates one stable UUID and a private 32-byte capability. The browser stores both locally in IndexedDB. The server stores a scoped hash. Use a protected device. Device storage is unencrypted by this application.
+
+The connected client sends up to two guest items at once, checks the operation, batch ID, result count, index, event ID and receipt time, and isolates rejected envelopes. A transient failure keeps the event queued with backoff. Review is required for conflicts and permanent validation errors. An offline delivery is first an observation. Only its explicit confirmation can consume custody. A direct confirmation or assignment delivery reusing an observation ID receives 409. Changes to location, reason or reconciliation intent conflict on replay. A rejected observation receives 409 `evidence_rejected`. A correction needs fresh evidence.
+
+The prototype's `/api/v1/sync/events`, `/api/v1/auth/token`, `acks`, responder roles and proof formats cannot grant real permissions or be replayed as operational records. Use the session, authorization and evidence protocols below. No automatic importer or fallback to fixture responses is enabled.
 
 ## Common vocabulary
 
-JSON objects use snake_case, schema_version integer 1, disaster_id UUID (in the path for HTTP writes). All identifiers ending in _id, including key_id, are UUID strings. Clients generate stable event_id values before offline enqueue. Do not use an ID as a credential. A trailing ? here means nullable. Client times use YYYY-MM-DDTHH:MM:SS, optional 1–6 fractional digits, and Z or a signed HH:MM offset. Server timestamps are UTC. Version counters are positive integers, expected_version 0 indicates initial creation. Compare all input versions again at execution. Units are integer base units per resource (piece, mL, g). Score values are finite. Priority [0,100] measures urgency. Confidence [0,1] measures strength of evidence. Unknown values are null, never inferred zero.
+JSON objects use snake_case, schema_version integer 1, disaster_id UUID (in the path for HTTP writes). All identifiers ending in _id, including key_id, are UUID strings. Clients generate stable event_id values before offline enqueue. Do not use an ID as a credential. A trailing ? here means nullable. Client times use YYYY-MM-DDTHH:MM:SS, optional 1–6 fractional digits, and Z or a signed HH:MM offset. Server timestamps are UTC. Version counters are positive integers, expected_version 0 indicates initial creation. Compare all input versions again at execution. Units are integer base units per resource (piece, mL, g). Score values are finite. Legacy analysis priority uses [0,100]. The current incident projection uses [0,1]. Confidence [0,1] measures strength of evidence. Unknown values are null, never inferred zero.
 
 ## Security update for API 1.1.0
 
-Payloads keep schema_version 1. OpenAPI is generated at /openapi.json. There are 22 paths. No React, IndexedDB or teammate branch was available to run. The previous demo bearer was unbounded and is intentionally rejected. Keep the Authorization header format and replace its value with the login result. See [permission rules and data handling](SECURITY.md).
+Payloads keep schema_version 1. OpenAPI is generated at /openapi.json. The previous demo bearer was unbounded and is intentionally rejected. Keep the Authorization header format and replace its value with the login result. See [permission rules and data handling](SECURITY.md).
 
 ### Account sessions
 
@@ -55,7 +87,7 @@ A command includes schema_version, request_id and expected_version. Reuse the sa
 
 ## Engine boundary
 
-No teammate implementation or confirmed callable name was found, including for routing. Proposed inputs and outputs below use the common envelope. Adapters must run without side effects. They receive no database session. An imported Python adapter is trusted code and is not sandboxed. A missing adapter is degraded. Test fixtures supply explicit outputs only.
+The following initial interfaces explain the generic adapter. The concrete Arpit adapter and its conversions follow. Adapters must run without side effects. They receive no database session. An imported Python adapter is trusted code and is not sandboxed. A missing adapter is degraded. Test fixtures supply explicit outputs only.
 
 | Proposed call | Input | Result |
 | --- | --- | --- |
@@ -119,7 +151,7 @@ Twelve REST endpoints under `/api/disasters/{disaster_id}` expose graph authorin
 
 ### Delivery lifecycle, persistent Ed25519 keys, canonical receipts, and verification (`backend/delivery_routes.py`, `backend/delivery_ops.py`, `backend/trust_ops.py`, `backend/receipt_worker.py`)
 
-Ten REST endpoints expose validated delivery confirmations, observation promotion, corrections, persistent key registry governance, receipt worker processing, and read-only public verification (`70` total OpenAPI paths):
+Ten REST endpoints expose validated delivery confirmations, observation promotion, corrections, persistent key registry governance, receipt worker processing, and read-only public verification.
 
 - **Delivery validation & observation promotion**: `POST /api/disasters/{disaster_id}/deliveries`, `POST /api/disasters/{disaster_id}/delivery-observations/{event_id}/confirm`, and `GET /api/disasters/{disaster_id}/deliveries/{delivery_id}` separate unvalidated field observations from validated custody deductions (`in_transit_qty` conditionally deducted inside `BEGIN IMMEDIATE`, zero duplicate `on_hand` deduction, assignment reassignment & stale-version protection, idempotent replay/lost-ack recovery via canonical payload fingerprint, partial deliveries allowed up to remaining custody, never auto-resolving incidents). `POST /assignments/{id}/deliver` also enqueues the same validated delivery and signing job.
 - **Persistent key management**: Keys use `cryptography` Ed25519 with PKCS#8 PEM storage outside Git/DB/logs under `RESILINET_SIGNING_KEY_DIR` (`0o700` dir / `0o600` file permissions; no auto-generation at startup and no production fallback). Public key metadata (`active`, `retired`, `revoked`, `compromised`) is queried via `GET /api/disasters/{disaster_id}/keys` (read-only public endpoint, zero private bytes), rotated via `POST /api/disasters/{disaster_id}/keys/rotate` (or CLI `maintenance provision-key` / `rotate-key`), and revoked via `POST /api/disasters/{disaster_id}/keys/{key_id}/revoke` (or CLI `revoke-key`).
@@ -146,13 +178,6 @@ Ten REST endpoints expose validated delivery confirmations, observation promotio
   9. `Partially fulfilled` (`incident_state: "partially_fulfilled"`)
   10. `Resolved` (`incident_state: "resolved"`)
   An acknowledged SOS does not mean a volunteer has been assigned; an assigned volunteer does not mean relief has been delivered. Never display "help is on the way" merely because an SOS is saved locally. Browser storage eviction, private browsing clears, or device loss can destroy unsynchronized reports and guest secrets; production apps must request persistent storage (`navigator.storage.persist()`), surface storage risks honestly, and rely on alternative communication channels when network paths fail.
-- **Arpit `origin/main` (`645ae1c`) contract comparison**: Inspection of Arpit's PWA (`frontend/src/api/sync.ts`, `frontend/src/outbox.ts`, `frontend/src/api/contracts.ts`, `frontend/src/components/SyncPanel.tsx`) and `contracts/openapi.yaml` / `contracts/events.py` shows separate roots with unmerged differences: Arpit's client posts `{events}` with `ReportEvent` (`kind: "report.created"`, UTC `Z` timestamps, no guest tokens, no coordinates or `corrects_event_id`) to `POST /api/v1/sync/events` and `POST /api/v1/auth/token`, expects `{acks: [{event_id, status: "committed"|"replayed"|"conflict"|"rejected"}]}`, retries transient failures without a max-attempt bound, treats HTTP `403` as `'auth'`, ignores `Retry-After` on `429`, does not split `413` batches, and lacks server status lookup for the 6 server-side assessment/response states. Before merging branches, reconcile routes/schemas or update Arpit's API client using the documented `contracts/sync-client.mjs` rules without modifying Arpit-owned files unilaterally.
-
-- Inventory snapshot contains warehouse_id, resource_id, unit, on_hand, reserved, available (on_hand minus reserved, all >=0), version and updated_at. Allocation plan contains plan_id, version, state (proposed, approved, rejected, executed, cancelled), expires_at and items with incident_id, incident_version, warehouse_id, resource_id, stock_version, quantity (>0) and unit.
-- Hazard observation contains event_id, hazard_id, captured_at, location, state (unknown, blocked, restricted, clear) and source. Operational hazard adds version and updated_at. Route contains route_id, assignment_id, version, graph_version, hazard_version, status (unknown, blocked, feasible, stale), path (ordered location array), distance_m? and duration_s? (>=0). Unknown or blocked means no usable path. Recheck versions before dispatch.
-- Delivery event contains event_id, assignment_id, expected_version, captured_at, location?, items (resource_id, quantity >0, unit) and state (observed, validated, rejected). Validation issues delivery_id independently. Receipt contains receipt_id, delivery_id, key_id, issued_at, algorithm Ed25519, payload_b64 and signature_b64 (64 bytes decoded). Sign exact versioned UTF-8 payload bytes binding operation, IDs, items and time. Finalize canonicalization and cross-language vectors before use. Verify trust and payload separately from proof of delivery.
-- A future restricted dashboard may return as_of, version, incidents (incident_id, version, state open or closed, priority?, confidence?), zones, inventory, assignments (assignment_id, version, state planned, dispatched, completed or cancelled) and degraded_components (string list). Restrict by operation and role. Exclude raw medical text and credentials.
-
 ## Wire example
 
 Use this synthetic shape with a fresh client-generated event_id per new observation. Reuse the exact event on retry. Keep the optional guest secret separate from the stored observation.
@@ -167,4 +192,4 @@ Use this synthetic shape with a fresh client-generated event_id per new observat
 }
 ```
 
-GET /openapi.json is the executable HTTP schema. See tests/test_api.py, tests/test_advisory.py and tests/test_live.py. No upstream schema was modified. Any existing teammate field names, ranges or route signatures remain unknown pending integration.
+GET /openapi.json is the executable HTTP schema. See tests/test_api.py, tests/test_advisory.py and tests/test_live.py. No upstream schema was modified. Connected consumers are exercised by browser_tests/test_acceptance.py.

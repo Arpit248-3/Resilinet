@@ -1,5 +1,12 @@
 # State machines
 
+## Integration rules
+
+- The connected citizen flow persists the submission and capability before sending. A short IndexedDB transaction claims the batch. Matching operation, batch, index, event and receipt time are required for acknowledgment. Invalid and conflicting events require review. Transient failures leave pending retries. Legacy exercise stores are separate.
+- Coordinators group reports by expected link version. The backend supersedes prior work and increments affected incident versions. A confirmed need and a human priority override are distinct audited commands. Reopening returns a closed incident to assessment with new information.
+- An approved plan still has no stock effect. Execution binds the volunteer and reserves supplies. Pickup records custody. Dispatch checks the same global graph and hazard revisions as route invalidation. Clearance can restore a previously impossible route.
+- A volunteer can capture an observation while offline in an authenticated view. Sync submits evidence before a separate idempotent confirmation. Stale or reassigned observations can require review. A local item stays queued until confirmed or marked for review. Signing occurs independently after commit. See [authorized corrections](RECONCILIATION.md).
+
 ## Ingestion and grouping
 
 | From | Event and guard | Committed effect |
@@ -171,8 +178,8 @@ Signing Key Lifecycle:
 - A valid Ed25519 `server_attested` signature verifies record integrity and recognized server key issuance ONLY; `physical_delivery_confirmed` is `True` strictly when independent field `evidence_status == "verified_evidence"`.
 - A retired key preserves trust (`valid_retired`) across rotations; a revoked key yields `revoked_untrusted` (`cryptographic_valid` evaluated independently of `trusted_issuer`) and warns that an untrusted timestamp cannot prove signing occurred before compromise.
 
-## Later operational gates
+## Review after a delivery change
 
-The current API executes validated deliveries, RFC 8785 Ed25519 receipt signing and read-only verification, key rotation/revocation, immutable delivery corrections, hazards, versioned NetworkX routing, reservations, assignments, partial pickups/deliveries, returns, audited stock adjustments, and atomic route dispatch gates under coordinator/volunteer authorization. The following integration step remains open:
+Only an explicit confirmation can promote an offline observation. A rejected review cannot be promoted. For assignments with custody records, partial fulfillment and resolution count only current validated quantities tied to independently verified owner events. Distinct partial deliveries can add together. Legacy reports without custody retain the conservative maximum per task and resource.
 
-- Frontend hazard/routing/receipt UX alignment on `origin/main`.
+Corrected or reversed events cannot support new transitions. The checker flags any existing partial or resolved state relying on obsolete evidence. A coordinator must reassess or reopen the incident. The next transition removes stale references and preserves earlier history. A replacement starts in `needs_review`. See the [review procedure](RECONCILIATION.md).
