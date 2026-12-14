@@ -12,13 +12,16 @@ const Intelligence = lazy(() => import('./screens/Intelligence'))
 const Logistics = lazy(() => import('./screens/Logistics'))
 const Verification = lazy(() => import('./screens/Verification'))
 const Simulation = lazy(() => import('./screens/Simulation'))
+const Responder = lazy(() => import('./screens/Responder').then((m) => ({ default: m.Responder })))
 
 export default function Console({
   screen,
   focus,
+  rawScreen,
 }: {
   screen: (typeof navigation)[number]
   focus?: string
+  rawScreen?: string
 }) {
   const [ops, setOps] = useState<Operations>()
   const [error, setError] = useState('')
@@ -116,7 +119,7 @@ export default function Console({
     <div className="workspace">
       <div className="page-head">
         <div className="flex items-center gap-3 flex-wrap">
-          <h1>{screen.title}</h1>
+          <h1>{rawScreen === 'responder' ? 'Responder workspace' : screen.title}</h1>
           <span className="source">
             <Database />
             {demo ? 'Synthetic demo' : 'API snapshot'}
@@ -159,20 +162,26 @@ export default function Console({
           </div>
         }
       >
-        {screen.key === 'command' && (
-          <Command
-            ops={ops}
-            available={available}
-            pending={queue.error ? 'Error' : (queue.pending ?? '—')}
-            gpsPoints={gpsPoints}
-          />
+        {rawScreen === 'responder' ? (
+          <Responder demoMode={demo} villageName={ops.name} />
+        ) : (
+          <>
+            {screen.key === 'command' && (
+              <Command
+                ops={ops}
+                available={available}
+                pending={queue.error ? 'Error' : (queue.pending ?? '—')}
+                gpsPoints={gpsPoints}
+              />
+            )}
+            {screen.key === 'intelligence' && <Intelligence ops={ops} focus={focus} />}
+            {screen.key === 'logistics' && (
+              <Logistics ops={ops} focus={focus} stock={stock} holds={holds} setHolds={setHolds} />
+            )}
+            {screen.key === 'verification' && <Verification ops={ops} />}
+            {screen.key === 'simulation' && <Simulation ops={ops} />}
+          </>
         )}
-        {screen.key === 'intelligence' && <Intelligence ops={ops} focus={focus} />}
-        {screen.key === 'logistics' && (
-          <Logistics ops={ops} focus={focus} stock={stock} holds={holds} setHolds={setHolds} />
-        )}
-        {screen.key === 'verification' && <Verification ops={ops} />}
-        {screen.key === 'simulation' && <Simulation ops={ops} />}
       </Suspense>
     </div>
   )

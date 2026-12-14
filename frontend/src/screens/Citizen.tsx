@@ -80,10 +80,11 @@ export function Citizen({
         const next: DeviceGps = {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
-          accuracy_m: Math.round(pos.coords.accuracy),
+          accuracy_m: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : 0,
           captured_at: new Date(pos.timestamp || Date.now()).toISOString().replace(/\.\d+Z$/, 'Z'),
         }
         setGps(next)
+        setIncludeGpsText(true)
         setGpsNote('')
         setGpsBusy(false)
       },

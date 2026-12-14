@@ -11,6 +11,7 @@ import { useCitizenSync } from './useCitizenSync'
 import { Citizen } from './screens/Citizen'
 import { navigation } from './navigation'
 
+import type { OpsSession } from './screens/Operations'
 import {disaster,exerciseMode} from './api/operational'
 const Operations=lazy(()=>import('./screens/Operations'))
 const Console = lazy(() => import('./Console'))
@@ -44,6 +45,7 @@ function App() {
   const [hash, setHash] = useState(location.hash)
   const [menu, setMenu] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
+  const [opsSession, setOpsSession] = useState<OpsSession | undefined>()
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null)
   const [screen, focus] = hash.slice(1).split('/')
   const field = screen === 'citizen'
@@ -176,7 +178,11 @@ function App() {
                 </div>
               }
             >
-              {ops?<Operations online={online}/>:<Console screen={current} focus={focus} />}
+              {ops ? (
+                <Operations online={online} session={opsSession} onSessionChange={setOpsSession} />
+              ) : (
+                <Console screen={current} focus={focus} rawScreen={screen} />
+              )}
             </Suspense>
           </ScreenBoundary>
         )}

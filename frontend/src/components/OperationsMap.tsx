@@ -1,0 +1,309 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import '@/map.css'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { Compass, House, MapPin, RadioTower, Scan, TriangleAlert, Warehouse, type LucideIcon } from 'lucide-react'
+import { OSM_ATTRIBUTION, SOUTH_CORRIDOR_SEGMENTS } from './corridor'
+import { Button } from './ui/button'
+
+export type LiveGraphNode = {
+  node_id: string
+  zone_id: string | null
+  name: string
+  kind: string
+  latitude: number | null
+  longitude: number | null
+}
+
+export type LiveGraphEdge = {
+  road_id: string
+  source_node_id: string
+  destination_node_id: string
+  distance_m: number
+  baseline_hazard_severity: number
+}
+
+export type LiveHazard = {
+  hazard_id: string
+  road_id: string | null
+  hazard_type?: string
+  operational_state: string
+  stale: boolean
+  reason?: string
+}
+
+export type LiveZone = {
+  zone_id: string
+  name: string
+  classification: string | null
+  estimated_risk: string | null
+  outreach_candidate: boolean | null
+}
+
+export type LiveRoute = {
+  status: string
+  distance_m: number | null
+  road_ids: string[]
+  reason_code?: string | null
+  freshness_status?: string
+  map_tiles_status?: string
+}
+
+const SCHEMATIC_X: Record<string, [number, number]> = {
+  Depot: [160, 260],
+  Ford: [440, 140],
+  Ridge: [440, 320],
+  Willow: [760, 230],
+}
+
+function makePin(Icon: LucideIcon, tone: string, label: string) {
+  return L.divIcon({
+    className: 'pin-wrap',
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    html: renderToStaticMarkup(
+      <div className={`pin ${tone}`}>
+        <Icon />
+        <span>{label}</span>
+      </div>,
+    ),
+  })
+}
+
+function nodeAppearance(kind: string, silentCandidate: boolean): [LucideIcon, string] {
+  if (kind === 'depot' || kind === 'warehouse') return [Warehouse, 'teal']
+  if (silentCandidate) return [RadioTower, 'purple']
+  if (kind === 'village' || kind === 'incident') return [House, 'red']
+  if (kind === 'shelter') return [House, 'blue']
+  return [MapPin, 'slate']
+}
+
+function edgeStyle(roadId: string, hazards: LiveHazard[], activeRoads: Set<string>, routeFeasible: boolean) {
+  const activeHazards = hazards.filter((h) => h.road_id === roadId && h.operational_state !== 'cleared')
+  const blocked = activeHazards.some((h) =>
+    ['confirmed_blocked', 'confirmed_restricted', 'temporarily_restricted'].includes(h.operational_state),
+  )
+  if (blocked) {
+    return { color: '#ef4444', weight: 4, dashArray: '7 5', label: activeHazards[0]?.operational_state ?? 'blocked' }
+  }
+  if (activeHazards.length > 0) {
+    return { color: '#f59e0b', weight: 3.5, dashArray: '5 5', label: activeHazards[0].operational_state }
+  }
+  if (routeFeasible && activeRoads.has(roadId)) {
+    return { color: '#14b8a6', weight: 5, dashArray: undefined, label: 'Calculated route' }
+  }
+  return { color: '#4f6d8a', weight: 2.5, dashArray: undefined, label: 'Passable road edge' }
+}
+
+export function OperationsMap({
+  nodes,
+  edges,
+  hazards,
+  zones,
+  route,
+  simulationMode,
+  online,
+}: {
+  nodes: LiveGraphNode[]
+  edges: LiveGraphEdge[]
+  hazards: LiveHazard[]
+  zones: LiveZone[]
+  route?: LiveRoute
+  simulationMode: boolean
+  online: boolean
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const fitRef = useRef<() => void>(() => {})
+  const geoNodes = useMemo(
+    () =>
+      nodes.filter(
+        (n): n is LiveGraphNode & { latitude: number; longitude: number } =>
+          typeof n.latitude === 'number' &&
+          Number.isFinite(n.latitude) &&
+          typeof n.longitude === 'number' &&
+          Number.isFinite(n.longitude),
+      ),
+    [nodes],
+  )
+  const hasGeo = geoNodes.length === nodes.length && nodes.length > 0
+  const [schematic, setSchematic] = useState(false)
+  const [osmTiles, setOsmTiles] = useState(false)
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || nodes.length === 0) return
+    const useSimple = schematic || !hasGeo
+    const map = L.map(el, {
+      crs: useSimple ? L.CRS.Simple : L.CRS.EPSG3857,
+      attributionControl: false,
+      zoomControl: false,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      scrollWheelZoom: false,
+      minZoom: useSimple ? -1 : 10,
+      maxZoom: useSimple ? 3 : 18,
+    })
+
+    const coordById = new Map<string, [number, number]>()
+    nodes.forEach((n, idx) => {
+      if (!useSimple && n.latitude !== null && n.longitude !== null) {
+        coordById.set(n.node_id, [n.latitude, n.longitude])
+      } else {
+        const preset = SCHEMATIC_X[n.name] ?? [180 + idx * 170, 220 + ((idx % 2) * 90 - 45)]
+        coordById.set(n.node_id, [-preset[1], preset[0]])
+      }
+    })
+
+    if (!useSimple) {
+      if (osmTiles && online) {
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 18,
+          opacity: 0.45,
+        }).addTo(map)
+      }
+      for (const seg of SOUTH_CORRIDOR_SEGMENTS) {
+        L.polyline(seg.coordinates, {
+          color: '#324e68',
+          weight: 2,
+          dashArray: '4 4',
+          opacity: 0.7,
+        })
+          .addTo(map)
+          .bindTooltip(`${seg.name} · ${OSM_ATTRIBUTION}`)
+      }
+      L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
+    }
+
+    const activeRoads = new Set(route?.road_ids ?? [])
+    const routeFeasible = route?.status === 'feasible'
+    for (const edge of edges) {
+      const a = coordById.get(edge.source_node_id)
+      const b = coordById.get(edge.destination_node_id)
+      if (!a || !b) continue
+      const style = edgeStyle(edge.road_id, hazards, activeRoads, routeFeasible)
+      L.polyline([a, b], {
+        color: style.color,
+        weight: style.weight,
+        dashArray: style.dashArray,
+        opacity: 0.92,
+      })
+        .addTo(map)
+        .bindTooltip(`${edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')}`)
+    }
+
+    const zoneById = new Map(zones.map((z) => [z.zone_id, z]))
+    for (const node of nodes) {
+      const pt = coordById.get(node.node_id)
+      if (!pt) continue
+      const z = node.zone_id ? zoneById.get(node.zone_id) : undefined
+      const silentCandidate = Boolean(z?.outreach_candidate)
+      const [Icon, tone] = nodeAppearance(node.kind, silentCandidate)
+      const coordLabel =
+        node.latitude !== null && node.longitude !== null
+          ? `${node.latitude.toFixed(4)}°N, ${node.longitude.toFixed(4)}°E`
+          : 'Unmapped coordinates'
+      L.marker(pt, { icon: makePin(Icon, tone, node.name) })
+        .addTo(map)
+        .bindTooltip(
+          `${node.name} (${node.kind}) · ${coordLabel}${z ? ` · Zone ${z.name} (${z.estimated_risk ?? 'unassessed'})` : ''}`,
+        )
+    }
+
+    const fit = () => {
+      if (!el.isConnected) return
+      map.invalidateSize()
+      const pts = [...coordById.values()]
+      if (pts.length > 0) {
+        map.fitBounds(L.latLngBounds(pts), { padding: [46, 46], animate: false })
+      }
+    }
+    fitRef.current = fit
+    fit()
+
+    return () => {
+      map.remove()
+    }
+  }, [edges, hazards, hasGeo, nodes, online, osmTiles, route?.road_ids, route?.status, schematic, zones])
+
+  if (nodes.length === 0) {
+    return (
+      <section className="panel pad">
+        <h2>
+          <Compass /> Operational road &amp; zone map
+        </h2>
+        <p className="muted">No road graph nodes loaded yet for this operation.</p>
+      </section>
+    )
+  }
+
+  return (
+    <section className="panel pad stack">
+      <div className="between flex-wrap gap-2">
+        <div>
+          <h2>
+            <Compass /> {simulationMode ? 'Synthetic road & zone map' : 'Live operational map'}
+          </h2>
+          <small className="muted">
+            {schematic
+              ? 'Schematic topology view · Coordinates preserved in tooltips'
+              : `WGS84 geographic graph · ${OSM_ATTRIBUTION}`}{' '}
+            ·{' '}
+            {route?.map_tiles_status === 'cached_snapshot'
+              ? 'Cached tile snapshot'
+              : 'Offline vector overlay (live responder GPS telemetry pending v0.2)'}
+          </small>
+        </div>
+        <div className="ops-actions">
+          {hasGeo && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setSchematic((v) => !v)}
+            >
+              {schematic ? 'Switch to WGS84 view' : 'Switch to schematic'}
+            </Button>
+          )}
+          {!schematic && hasGeo && (
+            <label className="ops-inline-check">
+              <input
+                type="checkbox"
+                checked={osmTiles}
+                disabled={!online}
+                onChange={(e) => setOsmTiles(e.target.checked)}
+              />
+              OSM street tiles {!online && '(offline)'}
+            </label>
+          )}
+          <Button type="button" size="sm" variant="outline" onClick={() => fitRef.current()}>
+            <Scan /> Fit view
+          </Button>
+        </div>
+      </div>
+
+      <div ref={containerRef} className="ops-map" aria-label="Operational road and hazard map" />
+
+      <div className="ops-legend">
+        <span>
+          <i className="ops-swatch teal" /> Calculated feasible route
+        </span>
+        <span>
+          <i className="ops-swatch red" /> Blocked / restricted hazard
+        </span>
+        <span>
+          <i className="ops-swatch amber" /> Unverified / stale hazard
+        </span>
+        <span>
+          <i className="ops-swatch purple" /> Silent-zone outreach candidate
+        </span>
+        {hazards.some((h) => h.operational_state !== 'cleared') && (
+          <span className="amber">
+            <TriangleAlert className="inline w-4 h-4 mr-1" />
+            {hazards.filter((h) => h.operational_state !== 'cleared').length} active hazard(s)
+          </span>
+        )}
+      </div>
+    </section>
+  )
+}
