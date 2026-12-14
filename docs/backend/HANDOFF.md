@@ -2,7 +2,7 @@
 
 ## Integrated application · 14 December 2026
 
-Use `integration/full-system`. This revision joins Himanshu's backend through `75f4905` (with Stage 9 integration in `647a411` and delivery/incident edge-case hardening in `aa87b05`) and Arpit's development history through `5c3b015`. See the [verification report](FINAL_VERIFICATION.md), [operational API](INTEGRATION_CONTRACTS.md) and [consistency checks](RECONCILIATION.md). The earlier prototype documents and frozen YAML describe a separate exercise.
+Use `integration/full-system`. This revision joins Himanshu's backend through `75f4905` (with Stage 9 integration in `647a411`, delivery/incident edge-case hardening in `aa87b05`, and final verification/tamper checks on top of merged `origin/feat/arpit-development`) and Arpit's development history through `68428e3` (note: Arpit's separate experimental `origin/feat/arpit-preintegration` `8043063` `/api/v1` responder draft was inspected and kept unmerged). See the [verification report](FINAL_VERIFICATION.md), [operational API](INTEGRATION_CONTRACTS.md) and [consistency checks](RECONCILIATION.md). The earlier prototype documents and frozen YAML describe a separate exercise.
 
 ### Start a new synthetic drill
 
@@ -46,7 +46,7 @@ The full seed refuses an existing operation. It creates three fictional communit
 3. In a separate profile sign in as field, pick up and dispatch. Save 25 pieces and synchronize, then record 5 more offline. Reconnect and choose Sync delivery. Retry the same event.
 4. Refresh as coordinator, inspect outstanding demand and signing, verify the receipt, try the altered copy and check consistency. Incident closure still requires verified field evidence.
 
-The default build without `VITE_DISASTER_ID` remains the fixture exercise (`Remove-Item Env:VITE_DISASTER_ID` before rebuilding if switching back from a drill build). Run the loopback load drill with `uv run --locked --with psutil python -m tests.load_exercise --seconds 2`. The connected desk is sized for this drill. Its controls use the first warehouse, resource and matching depot/village pair on the page. Use explicit IDs through the scoped API for other operations. No live telemetry, automatic road matching or independent handoff verification is implied.
+The default build without `VITE_DISASTER_ID` remains the fixture exercise (`Remove-Item Env:VITE_DISASTER_ID` before rebuilding if switching back from a drill build). Run the loopback load drill with `uv run --locked --with psutil python -m tests.load_exercise --seconds 60`. The connected desk is sized for this drill. Its controls use the first warehouse, resource and matching depot/village pair on the page. Use explicit IDs through the scoped API for other operations. No live telemetry, automatic road matching or independent handoff verification is implied.
 
 ### Earlier milestones and backend-only reference
 
