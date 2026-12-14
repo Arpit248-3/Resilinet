@@ -8,11 +8,13 @@ import {
   Droplets,
   House,
   Layers,
+  LocateFixed,
   Map as MapIcon,
   Maximize2,
   Minus,
   Plus,
   RadioTower,
+  Scan,
   TriangleAlert,
   Utensils,
   Warehouse,
@@ -20,10 +22,20 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { type Operations, demo } from '@/api/client'
-import { code } from '@/lib/utils'
+import { clock, code } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Sheet } from './ui/sheet'
 import { terrain } from './terrain'
+
+export type GpsCapture = {
+  id: string
+  label: string
+  latitude: number
+  longitude: number
+  accuracy_m: number
+  captured_at: string
+  origin: string
+}
 
 type Point = [number, number]
 const positions: Record<string, Point> = {
@@ -99,6 +111,7 @@ const layers = {
   zones: 'Silent zones',
   facilities: 'Facilities',
   roads: 'Road network',
+  gps: 'Citizen GPS',
 }
 type Layer = keyof typeof layers
 type Props = {
@@ -107,6 +120,7 @@ type Props = {
   selectedId?: string
   destination?: string
   alternativeRoadIds?: string[]
+  gpsPoints?: GpsCapture[]
   large?: boolean
 }
 
@@ -131,22 +145,73 @@ function ring(x: number, y: number, r: number) {
   })
 }
 
+function drawGeoGraticule(map: L.Map, bounds: L.LatLngBounds) {
+  const step = 0.01
+  const pad = 0.015
+  const south = Math.floor((bounds.getSouth() - pad) / step) * step
+  const north = Math.ceil((bounds.getNorth() + pad) / step) * step
+  const west = Math.floor((bounds.getWest() - pad) / step) * step
+  const east = Math.ceil((bounds.getEast() + pad) / step) * step
+
+  for (let lat = south; lat <= north + 1e-6; lat += step) {
+    L.polyline(
+      [
+        [lat, west],
+        [lat, east],
+      ],
+      { color: '#2b4359', weight: 1, dashArray: '3 5', interactive: false },
+    ).addTo(map)
+    L.marker([lat, west], {
+      icon: L.divIcon({
+        className: 'graticule-label',
+        html: `<span>${lat.toFixed(2)}°N</span>`,
+        iconSize: [52, 16],
+      }),
+      interactive: false,
+    }).addTo(map)
+  }
+  for (let lng = west; lng <= east + 1e-6; lng += step) {
+    L.polyline(
+      [
+        [south, lng],
+        [north, lng],
+      ],
+      { color: '#2b4359', weight: 1, dashArray: '3 5', interactive: false },
+    ).addTo(map)
+    L.marker([south, lng], {
+      icon: L.divIcon({
+        className: 'graticule-label',
+        html: `<span>${lng.toFixed(2)}°E</span>`,
+        iconSize: [52, 16],
+      }),
+      interactive: false,
+    }).addTo(map)
+  }
+}
+
 export function RegionMap({
   ops,
   onSelect,
   selectedId,
   destination,
   alternativeRoadIds,
+  gpsPoints = [],
   large,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
-  const api = useRef<{ zoom: (n: number) => void; reset: () => void }>(null)
+  const api = useRef<{ zoom: (n: number) => void; reset: () => void; fitSelection: () => void }>(null)
   const callback = useRef(onSelect)
   callback.current = onSelect
   const [expanded, expand] = useState(false)
   const [options, show] = useState(false)
   const [coordinateMode, setCoordinateMode] = useState(false)
-  const [visible, setVisible] = useState({ incidents: true, zones: true, facilities: true, roads: true })
+  const [visible, setVisible] = useState({
+    incidents: true,
+    zones: true,
+    facilities: true,
+    roads: true,
+    gps: true,
+  })
   const title = destination ? 'Route map' : 'Incident map'
   const useSchematic = demo && !coordinateMode
   useEffect(() => {
@@ -154,28 +219,32 @@ export function RegionMap({
     let active = true
     const container = ref.current
     const map = L.map(container, {
-      crs: L.CRS.Simple,
+      crs: useSchematic ? L.CRS.Simple : L.CRS.EPSG3857,
       attributionControl: false,
       zoomControl: false,
       zoomAnimation: false,
       fadeAnimation: false,
       markerZoomAnimation: false,
-      zoomSnap: 0,
+      zoomSnap: useSchematic ? 0 : 0.25,
       zoomDelta: 0.5,
       scrollWheelZoom: false,
-      maxZoom: 4,
-      minZoom: -2,
-      maxBoundsViscosity: 1,
+      maxZoom: useSchematic ? 4 : 18,
+      minZoom: useSchematic ? -2 : 10,
+      maxBoundsViscosity: useSchematic ? 1 : 0.4,
     })
     const points = new Map(
       ops.sites.map((site) => [
         site.id,
         useSchematic
           ? latlng(positions[code(site.id)])
-          : ([site.location.latitude * 10000, site.location.longitude * 10000] as Point),
+          : ([site.location.latitude, site.location.longitude] as Point),
       ]),
     )
-    const extent = L.latLngBounds([...points.values()])
+    const geoCoords: Point[] = [...points.values()]
+    if (!useSchematic) {
+      for (const pt of gpsPoints) geoCoords.push([pt.latitude, pt.longitude])
+    }
+    const extent = L.latLngBounds(geoCoords)
     const background: L.LatLngBoundsExpression = [
       [-600, -220],
       [200, 1220],
@@ -183,6 +252,9 @@ export function RegionMap({
     if (useSchematic) {
       L.imageOverlay(terrain(), background).addTo(map)
       map.setMaxBounds(background)
+    } else {
+      drawGeoGraticule(map, extent)
+      L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
     }
     function reset() {
       if (!active || !container.isConnected) return
@@ -192,10 +264,43 @@ export function RegionMap({
         const zoom = Math.log2(Math.max(0.32, scale))
         map.setMinZoom(zoom)
         map.setView([-200, 500], zoom, { animate: false })
-      } else map.fitBounds(extent, { padding: [54, 54], animate: false })
+      } else {
+        map.fitBounds(extent, { padding: [54, 54], animate: false })
+      }
+    }
+    function fitSelection() {
+      if (!active || !container.isConnected) return
+      const focusPoints: Point[] = []
+      const pathIds = destination ? ops.routes[destination]?.road_ids : undefined
+      if (pathIds?.length) {
+        for (const rId of pathIds) {
+          const road = ops.roads.find((r) => r.id === rId)
+          if (road) {
+            const p1 = points.get(road.source_node_id)
+            const p2 = points.get(road.destination_node_id)
+            if (p1) focusPoints.push(p1)
+            if (p2) focusPoints.push(p2)
+          }
+        }
+      }
+      if (selectedId && points.has(selectedId)) focusPoints.push(points.get(selectedId)!)
+      if (destination && points.has(destination)) focusPoints.push(points.get(destination)!)
+      if (focusPoints.length) {
+        map.fitBounds(L.latLngBounds(focusPoints), {
+          padding: [64, 64],
+          maxZoom: useSchematic ? 1.5 : 15,
+          animate: false,
+        })
+      } else {
+        reset()
+      }
     }
     reset()
-    api.current = { zoom: (d) => active && map.setZoom(map.getZoom() + d, { animate: false }), reset }
+    api.current = {
+      zoom: (d) => active && map.setZoom(map.getZoom() + d, { animate: false }),
+      reset,
+      fitSelection,
+    }
     const observer = new ResizeObserver(reset)
     observer.observe(container)
     const path = destination ? ops.routes[destination]?.road_ids : undefined
@@ -215,16 +320,28 @@ export function RegionMap({
     }
     for (const v of ops.villages) {
       const [layer, , color] = group(v.id)
-      if (useSchematic && visible[layer] && ['red', 'purple'].includes(color)) {
-        const [x, y] = positions[code(v.id)]
-        L.polygon(ring(x, y, color === 'red' ? 98 : 88), {
-          color: color === 'red' ? '#ff6268' : '#b183ff',
-          weight: 1.5,
-          dashArray: '6 5',
-          opacity: 0.95,
-          fillOpacity: 0.16,
-          interactive: false,
-        }).addTo(map)
+      if (visible[layer] && ['red', 'purple'].includes(color)) {
+        if (useSchematic) {
+          const [x, y] = positions[code(v.id)]
+          L.polygon(ring(x, y, color === 'red' ? 98 : 88), {
+            color: color === 'red' ? '#ff6268' : '#b183ff',
+            weight: 1.5,
+            dashArray: '6 5',
+            opacity: 0.95,
+            fillOpacity: 0.16,
+            interactive: false,
+          }).addTo(map)
+        } else {
+          L.circle([v.location.latitude, v.location.longitude], {
+            radius: color === 'red' ? 520 : 460,
+            color: color === 'red' ? '#ff6268' : '#b183ff',
+            weight: 1.5,
+            dashArray: '6 5',
+            opacity: 0.9,
+            fillOpacity: 0.14,
+            interactive: false,
+          }).addTo(map)
+        }
       }
     }
     for (const road of ops.roads) {
@@ -272,6 +389,26 @@ export function RegionMap({
           .addTo(map)
           .bindTooltip(text)
     }
+    if (!useSchematic && visible.gps) {
+      for (const pt of gpsPoints) {
+        L.circle([pt.latitude, pt.longitude], {
+          radius: Math.max(5, pt.accuracy_m),
+          color: '#32f9d7',
+          weight: 1.5,
+          fillColor: '#32f9d7',
+          fillOpacity: 0.14,
+          interactive: false,
+        }).addTo(map)
+        L.marker([pt.latitude, pt.longitude], {
+          icon: marker(LocateFixed, 'gps', pt.label),
+          title: pt.label,
+        })
+          .addTo(map)
+          .bindTooltip(
+            `${pt.label} · ${pt.latitude.toFixed(4)}°N, ${pt.longitude.toFixed(4)}°E · ±${Math.round(pt.accuracy_m)} m (${clock(pt.captured_at)} UTC · ${pt.origin})`,
+          )
+      }
+    }
     for (const site of ops.sites) {
       const [layer, Icon, color] = group(site.id)
       if (!visible[layer]) continue
@@ -306,7 +443,7 @@ export function RegionMap({
       map.remove()
       api.current = null
     }
-  }, [ops, visible, destination, alternativeRoadIds, selectedId, useSchematic])
+  }, [ops, visible, destination, alternativeRoadIds, selectedId, gpsPoints, useSchematic])
 
   return (
     <section className={'panel map-panel ' + (large ? 'full' : '')}>
@@ -319,18 +456,18 @@ export function RegionMap({
           <small>
             {useSchematic
               ? 'Synthetic schematic · Not for navigation'
-              : 'Fixture coordinate plot · No remote tiles'}
+              : 'WGS84 geographic plot · Fictional routes (no bulk tiles)'}
           </small>
           {demo && (
             <Button
               variant="outline"
               size="sm"
-              aria-label={coordinateMode ? 'Switch to schematic view' : 'Switch to coordinate plot'}
+              aria-label={coordinateMode ? 'Switch to schematic view' : 'Switch to WGS84 geographic view'}
               aria-pressed={coordinateMode}
               onClick={() => setCoordinateMode(!coordinateMode)}
             >
               <Compass />
-              <span>{coordinateMode ? 'Schematic' : 'Coords'}</span>
+              <span>{coordinateMode ? 'Schematic' : 'Geographic'}</span>
             </Button>
           )}
           <Button
@@ -378,6 +515,9 @@ export function RegionMap({
             <button aria-label="Zoom out" onClick={() => api.current?.zoom(-0.5)}>
               <Minus />
             </button>
+            <button aria-label="Fit bounds" title="Fit selection" onClick={() => api.current?.fitSelection()}>
+              <Scan />
+            </button>
             <button aria-label="Recenter" onClick={() => api.current?.reset()}>
               <Crosshair />
             </button>
@@ -405,6 +545,12 @@ export function RegionMap({
           <i className="line red" />
           Blocked road
         </span>
+        {!useSchematic && gpsPoints.length > 0 && (
+          <span>
+            <i className="gps-dot" />
+            Citizen GPS ({gpsPoints.length})
+          </span>
+        )}
         {destination && (
           <span>
             <i className="line teal" />
@@ -417,14 +563,17 @@ export function RegionMap({
             Alternative
           </span>
         )}
+        <span className="muted">Responders: telemetry pending backend</span>
       </div>
       {expanded && (
         <Sheet title="Map explorer" wide close={() => expand(false)}>
           <RegionMap
             large
             ops={ops}
+            selectedId={selectedId}
             destination={destination}
             alternativeRoadIds={alternativeRoadIds}
+            gpsPoints={gpsPoints}
             onSelect={(id) => {
               expand(false)
               onSelect(id)

@@ -101,6 +101,12 @@ function RecordRow({row,readable}:{row:Entry;readable:boolean}){
     </summary>
     <div className="stack">
       <small>Saved on this device · {day(row.queued_at)} · {clock(row.queued_at)} UTC · {row.attempts} sync attempts</small>
+      {readable && row.gps && (
+        <small className="teal">
+          Device GPS · {row.gps.latitude.toFixed(5)}° N, {row.gps.longitude.toFixed(5)}° E (±
+          {Math.round(row.gps.accuracy_m)} m @ {clock(row.gps.captured_at)} UTC)
+        </small>
+      )}
       {readable&&<blockquote className="whitespace-pre-wrap">{row.event.payload.text}</blockquote>}
       {row.local_only && <>
         <p>This earlier demo report was saved for this device only. Only send fictional data.</p>

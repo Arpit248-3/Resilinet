@@ -2,6 +2,8 @@ import { type FormEvent, useEffect, useState } from 'react'
 import {
   CheckCircle2,
   CloudUpload,
+  Crosshair,
+  Download,
   Droplets,
   HeartPulse,
   House,
@@ -10,11 +12,12 @@ import {
   ShieldAlert,
   Utensils,
 } from 'lucide-react'
-import { directory, enqueue } from '@/outbox'
+import { directory, enqueue, type DeviceGps } from '@/outbox'
 import { demo } from '@/api/client'
 import type { CitizenSync } from '@/useCitizenSync'
 import {Account, Connection, Requests, label} from '@/components/SyncPanel'
 import { Button } from '@/components/ui/button'
+import { clock } from '@/lib/utils'
 
 const needs = [
   { name: 'Rescue', icon: LifeBuoy },
@@ -23,20 +26,39 @@ const needs = [
   { name: 'Food', icon: Utensils },
   { name: 'Shelter', icon: House },
 ]
-export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
+export function Citizen({
+  sync,
+  shell,
+  canInstall,
+  onInstall,
+}: {
+  sync: CitizenSync
+  shell: string
+  canInstall?: boolean
+  onInstall?: () => Promise<void>
+}) {
   const [categories, choose] = useState<string[]>([])
   const [description, write] = useState('')
   const [population, setPopulation] = useState('')
   const [village, select] = useState('')
+  const [gps, setGps] = useState<DeviceGps | null>(null)
+  const [includeGpsText, setIncludeGpsText] = useState(true)
+  const [gpsBusy, setGpsBusy] = useState(false)
+  const [gpsNote, setGpsNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const queue = sync.queue
   const recent = queue.items?.find(r=>r.event_id===saved)
+  const gpsLine =
+    gps && includeGpsText
+      ? `GPS: ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} (±${Math.round(gps.accuracy_m)}m @ ${gps.captured_at}).`
+      : ''
   const text = [
     description,
     categories.length ? 'Needs: ' + categories.join(', ') + '.' : '',
     population ? population + ' people affected.' : '',
+    gpsLine,
   ]
     .filter(Boolean)
     .join('\n')
@@ -44,6 +66,39 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
   useEffect(() => {
     if (location.hash.endsWith('/queue')) showQueue()
   }, [])
+  function captureGps() {
+    if (gpsBusy) return
+    if (!('geolocation' in navigator)) {
+      setGpsNote('Browser geolocation unavailable — manual area selection above remains active.')
+      return
+    }
+    setGpsBusy(true)
+    setGpsNote('Requesting device location permission…')
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const next: DeviceGps = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy_m: Math.round(pos.coords.accuracy),
+          captured_at: new Date(pos.timestamp || Date.now()).toISOString().replace(/\.\d+Z$/, 'Z'),
+        }
+        setGps(next)
+        setGpsNote('')
+        setGpsBusy(false)
+      },
+      (err) => {
+        const reason =
+          err.code === 1
+            ? 'Location permission declined — manual area selection above works normally.'
+            : err.code === 3
+              ? 'GPS fix timed out — keep manual area selection above.'
+              : 'Device location unavailable — use manual area selection above.'
+        setGpsNote(reason)
+        setGpsBusy(false)
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+    )
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy||!sync.scope) return
@@ -55,11 +110,13 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
     setError('')
     setBusy(true)
     try {
-      const id = await enqueue(text, village,sync.scope)
+      const id = await enqueue(text, village, sync.scope, gps)
       choose([])
       write('')
       setPopulation('')
       select('')
+      setGps(null)
+      setGpsNote('')
       setSaved(id)
     } catch {
       setError(
@@ -71,9 +128,17 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
   }
   return (
     <div className="citizen stack">
-      <div className="between">
+      <div className="between flex-wrap gap-2">
         <h1>Report an emergency</h1>
-        <span className="source">{demo?'Test server':'Flood exercise'}</span>
+        <div className="flex items-center gap-2">
+          {canInstall && onInstall && (
+            <Button type="button" size="sm" variant="outline" onClick={() => void onInstall()}>
+              <Download />
+              Install app
+            </Button>
+          )}
+          <span className="source">{demo?'Test server':'Flood exercise'}</span>
+        </div>
       </div>
       <p className="notice amber">
         {demo?'Fictional reports only. This exercise syncs with a local test server.':'Exercise only. Online reports sync with the configured server.'} Saving on this device does not contact emergency services or use device-to-device mesh radio.
@@ -160,6 +225,51 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
               placeholder="Leave blank if unsure"
             />
           </label>
+          <div className="meter-card">
+            <div className="between flex-wrap gap-2">
+              <span>
+                <Crosshair className="inline mr-1" /> Device GPS <small className="muted">Optional</small>
+              </span>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="outline" disabled={gpsBusy} onClick={captureGps}>
+                  {gpsBusy ? 'Locating…' : gps ? 'Update GPS' : 'Capture device GPS'}
+                </Button>
+                {gps && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setGps(null)
+                      setGpsNote('')
+                    }}
+                  >
+                    Remove GPS
+                  </Button>
+                )}
+              </div>
+            </div>
+            {gps ? (
+              <div className="stack-tight">
+                <small className="teal">
+                  {gps.latitude.toFixed(5)}° N, {gps.longitude.toFixed(5)}° E · ±{Math.round(gps.accuracy_m)} m ·{' '}
+                  {clock(gps.captured_at)} UTC
+                </small>
+                <label className="flex gap-2 items-center">
+                  <input
+                    type="checkbox"
+                    checked={includeGpsText}
+                    onChange={(e) => setIncludeGpsText(e.target.checked)}
+                  />
+                  Include rounded GPS coordinates in report text
+                </label>
+              </div>
+            ) : (
+              <small className="muted">
+                {gpsNote || 'Works offline via browser GPS with manual area selection as fallback.'}
+              </small>
+            )}
+          </div>
           <small className="muted">
             Voice notes and photo attachments are planned for a future release after server media contracts are agreed.
           </small>

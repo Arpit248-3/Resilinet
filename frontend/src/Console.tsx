@@ -5,6 +5,7 @@ import { useQueue } from './outbox'
 import { clock, day } from './lib/utils'
 import { Button } from './components/ui/button'
 import { Command } from './screens/Command'
+import type { GpsCapture } from './components/RegionMap'
 import type { navigation } from './navigation'
 
 const Intelligence = lazy(() => import('./screens/Intelligence'))
@@ -100,6 +101,17 @@ export default function Console({
         .reduce((sum, d) => sum + (holds[d.village_id + d.sku] ?? 0), 0),
   }))
   const available = stock.reduce((sum, i) => sum + i.available, 0)
+  const gpsPoints: GpsCapture[] = (queue.items ?? [])
+    .filter((entry) => entry.gps != null)
+    .map((entry) => ({
+      id: entry.event_id,
+      label: `SOS-${entry.event_id.slice(0, 4)}`,
+      latitude: entry.gps!.latitude,
+      longitude: entry.gps!.longitude,
+      accuracy_m: entry.gps!.accuracy_m,
+      captured_at: entry.gps!.captured_at,
+      origin: entry.state === 'acknowledged' ? 'Loopback synced' : 'Device queue',
+    }))
   return (
     <div className="workspace">
       <div className="page-head">
@@ -152,6 +164,7 @@ export default function Console({
             ops={ops}
             available={available}
             pending={queue.error ? 'Error' : (queue.pending ?? '—')}
+            gpsPoints={gpsPoints}
           />
         )}
         {screen.key === 'intelligence' && <Intelligence ops={ops} focus={focus} />}

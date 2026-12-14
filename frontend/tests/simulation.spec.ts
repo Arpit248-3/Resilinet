@@ -12,10 +12,12 @@ test('simulation lab executes Python-verified disaster operations, routing, and 
   await expect(page.getByText('Alternative route available')).toBeVisible()
   await expect(page.getByText(/2\.50 km/)).toBeVisible()
 
-  // 2. Close Road 203 -> unreachable Willow Bend + stock conservation
+  // 2. Close Road 203 -> unreachable Willow Bend + stock conservation + deterministic briefing
   await page.getByRole('button', { name: 'Close Road 203' }).click()
   await expect(page.getByText(/Destination unreachable under active road closures/)).toBeVisible()
   await expect(page.getByText('203 · Mill Bank → Willow Bend · Reported closure')).toBeVisible()
+  await expect(page.getByText('Deterministic operational briefing')).toBeVisible()
+  await expect(page.getByText(/Willow Bend: Unreachable under active road closures/)).toBeVisible()
 
   // 3. Critical water scarcity & tight load budget trade-offs
   await page.getByRole('button', { name: 'Inventory Scarcity' }).click()
