@@ -99,6 +99,14 @@ CHECKS = {
     "key_registry": """select k.key_id from signing_key_metadata k left join trusted_keys t
     using(disaster_id,key_id) where k.disaster_id=:d and (t.key_id is null or k.status<>t.status
     or k.public_key_b64<>t.public_key_b64)""",
+    "obsolete_evidence": """select distinct t.incident_id from incident_transitions t
+    join json_each(t.evidence_json) e
+    join deliveries d on d.disaster_id=t.disaster_id and d.event_id=e.value
+    join delivery_states s on s.disaster_id=d.disaster_id and s.delivery_id=d.delivery_id
+    where t.disaster_id=:d and t.status in ('partially_fulfilled','resolved')
+    and t.version=(select max(version) from incident_transitions
+      where disaster_id=:d and incident_id=t.incident_id)
+    and s.record_status<>'current'""",
     "transition_actor": """select t.request_id from incident_transitions t
     left join memberships m using(disaster_id,user_id) where t.disaster_id=:d and
     (m.user_id is null or not exists (select 1 from audit_events a where a.disaster_id=:d

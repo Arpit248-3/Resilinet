@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from pydantic import ValidationError
 from sqlalchemy import select, update
 
 from backend.canonical import canonical_json
@@ -43,9 +44,13 @@ def submit(engine, scope, identity, item, correlation, *, recovery=None, sync=Fa
         if prior:
             if not prior.reason:
                 raise Problem(409, "conflict")
-            prior_bytes = canonical_json(
-                Observation.model_validate_json(prior.original_json).model_dump()
-            )
+            try:
+                prior_bytes = canonical_json(
+                    Observation.model_validate_json(prior.original_json).model_dump()
+                )
+            except ValidationError as exc:
+                # A direct delivery or correction already owns this event identifier.
+                raise Problem(409, "conflict") from exc
             if (prior.user_id, prior_bytes, prior.recovery_reason) != (
                 actor.user,
                 canonical_json(item.model_dump()),

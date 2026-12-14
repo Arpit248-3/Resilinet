@@ -12,9 +12,11 @@ from sqlalchemy import select, update
 from backend.errors import Problem
 from backend.persistence.db import now, stamp, write
 from backend.persistence.v1 import incidents
-from backend.persistence.v2 import assignments, delivery_events, resources
+from backend.persistence.v2 import assignments, deliveries, delivery_events, resources
 from backend.persistence.v3 import decisions, reviews
 from backend.persistence.v4 import transitions
+from backend.persistence.v6 import assignment_states
+from backend.persistence.v8 import delivery_states
 from backend.requests import Command, Observation, ObservationItem
 from backend.router import errors
 from backend.schemas import V1
@@ -115,7 +117,8 @@ def current(s, scope, incident):
 
 def coverage(s, scope, incident, needs, ids):
     """Only independently verified owner observations for this incident count.
-    Repeated observations on one task cannot multiply that task's resource contribution.
+    Custody-backed deliveries count additive validated lines once per current event.
+    Legacy observations on one task cannot multiply its resource contribution.
     """
     reopening = s.scalar(
         select(transitions.c.recorded_at)
@@ -128,8 +131,29 @@ def coverage(s, scope, incident, needs, ids):
         .limit(1)
     )
     query = (
-        select(delivery_events)
+        select(
+            delivery_events,
+            assignment_states.c.lifecycle_status,
+            deliveries.c.validated_items_json,
+            delivery_states.c.record_status,
+        )
+        .select_from(delivery_events)
         .join(assignments)
+        .outerjoin(
+            assignment_states,
+            (assignment_states.c.disaster_id == scope)
+            & (assignment_states.c.assignment_id == assignments.c.assignment_id),
+        )
+        .outerjoin(
+            deliveries,
+            (deliveries.c.disaster_id == scope)
+            & (deliveries.c.event_id == delivery_events.c.event_id),
+        )
+        .outerjoin(
+            delivery_states,
+            (delivery_states.c.disaster_id == scope)
+            & (delivery_states.c.delivery_id == deliveries.c.delivery_id),
+        )
         .join(
             reviews,
             (reviews.c.disaster_id == scope) & (reviews.c.event_id == delivery_events.c.event_id),
@@ -150,14 +174,22 @@ def coverage(s, scope, incident, needs, ids):
     if len(evidence) != len(ids):
         raise Problem(409, "unverified_evidence")
     credits = {}
+    supplied = Counter()
     for row in evidence:
+        if row.lifecycle_status is not None:
+            if row.record_status != "current" or not row.validated_items_json:
+                raise Problem(409, "unverified_evidence")
+            for item in json.loads(row.validated_items_json):
+                key = (item["resource_id"], item["unit"])
+                if key in needs:
+                    supplied[key] += item["quantity"]
+            continue
         observation = Observation.model_validate_json(row.original_json)
         for line in observation.items:
             key = (str(line.resource_id), line.unit)
             if key in needs:
                 task = (row.assignment_id, key)
                 credits[task] = max(credits.get(task, 0), line.quantity)
-    supplied = Counter()
     for (_, resource), qty in credits.items():
         supplied[resource] += qty
     return bool(supplied), bool(needs) and all(supplied[key] >= qty for key, qty in needs.items())
@@ -192,6 +224,23 @@ def validate(s, scope, incident, phase, item):
     ):
         raise Problem(409, "dispatch_required")
     ids = set() if phase.state in CLOSED else set(map(str, phase.evidence_event_ids))
+    if ids:
+        # Preserve the historical transition but never carry a reversal into a new one.
+        ids.difference_update(
+            s.scalars(
+                select(deliveries.c.event_id)
+                .join(
+                    delivery_states,
+                    (delivery_states.c.disaster_id == scope)
+                    & (delivery_states.c.delivery_id == deliveries.c.delivery_id),
+                )
+                .where(
+                    deliveries.c.disaster_id == scope,
+                    deliveries.c.event_id.in_(ids),
+                    delivery_states.c.record_status != "current",
+                )
+            ).all()
+        )
     ids.update(map(str, item.evidence_event_ids))
     if len(ids) > 50:
         raise Problem(409, "evidence_limit")

@@ -940,3 +940,133 @@ def test_delivery_correction_preserves_originals_and_partial_incident_honesty(
         # Historical rows remain immutable & preserved!
         assert len(rows(engine, v2.deliveries)) == 2 and len(rows(engine, v2.receipts)) == 2
         assert len(rows(engine, v8.delivery_corrections)) == 1
+
+
+def _field_event(te):
+    return dict(
+        schema_version=1,
+        event_id=uid(),
+        assignment_id=te["aid"],
+        expected_version=3,
+        captured_at=stamp(now()),
+        items=[dict(resource_id=te["res_w"], quantity=10, unit="piece")],
+    )
+
+
+def test_direct_delivery_replay_and_cross_channel_collision(client, trust_env):
+    event = _field_event(trust_env)
+    auth = trust_env["auth"]["vol_a"]
+    url = BASE + "/deliveries"
+    assert client.post(url, json=event, headers=auth).status_code == 200
+    for update_fields in (
+        dict(location={"source": "manual", "landmark": "A different site"}),
+        dict(reason="Different account"),
+        dict(reconcile_assignment_change=True),
+    ):
+        assert client.post(url, json=event | update_fields, headers=auth).status_code == 409
+    assert client.post(BASE + "/delivery-observations", json=event, headers=auth).status_code == 409
+    assert client.post(url, json=event, headers=auth).json()["status"] == "duplicate"
+
+
+def test_pending_observation_cannot_be_replaced_or_rejected_then_confirmed(
+    client, engine, trust_env
+):
+    event = _field_event(trust_env)
+    auth = trust_env["auth"]["vol_a"]
+    url = BASE + "/delivery-observations"
+    assert client.post(url, json=event, headers=auth).status_code == 202
+    assert client.post(BASE + "/deliveries", json=event, headers=auth).status_code == 409
+    assert (
+        client.post(
+            BASE + f"/assignments/{trust_env['aid']}/deliver",
+            json=dict(schema_version=1, request_id=event["event_id"], expected_version=3),
+            headers=auth,
+        ).status_code
+        == 409
+    )
+    review = dict(schema_version=1, decision="rejected", reason="conflicting_records")
+    path = url + "/" + event["event_id"]
+    assert (
+        client.put(path + "/review", json=review, headers=trust_env["auth"]["coord"]).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            path + "/confirm", json=dict(schema_version=1, request_id=uid()), headers=auth
+        ).status_code
+        == 409
+    )
+    assert not rows(engine, v2.deliveries)
+    assert not rows(engine, v8.receipt_signing_jobs)
+    assert rows(engine, v6.assignment_item_custody)[0].in_transit_qty == 40
+
+
+def test_incident_uses_current_reviewed_custody_only(client, engine, trust_env):
+    te = trust_env
+    auth = te["auth"]["vol_a"]
+    coord = te["auth"]["coord"]
+    event = _field_event(te)
+    url = BASE + "/delivery-observations"
+    assert client.post(url, json=event, headers=auth).status_code == 202
+    review = dict(schema_version=1, decision="verified_evidence", reason="field_records")
+    path = url + "/" + event["event_id"]
+    assert client.put(path + "/review", json=review, headers=coord).status_code == 200
+    state = BASE + f"/incidents/{te['inc']}/state"
+
+    def partial(ids):
+        version = client.get(state, headers=coord).json()["version"]
+        return client.put(
+            state,
+            headers=coord,
+            json=dict(
+                schema_version=1,
+                request_id=uid(),
+                expected_version=version,
+                state="partially_fulfilled",
+                reason="field_review",
+                evidence_event_ids=ids,
+            ),
+        )
+
+    assert partial([event["event_id"]]).status_code == 409
+    result = client.post(
+        path + "/confirm", json=dict(schema_version=1, request_id=uid()), headers=auth
+    )
+    assert result.status_code == 200
+    assert partial([event["event_id"]]).status_code == 200
+    changed = client.post(
+        BASE + f"/deliveries/{result.json()['delivery_id']}/correct",
+        headers=coord,
+        json=dict(
+            schema_version=1,
+            request_id=uid(),
+            expected_assignment_version=4,
+            action_kind="correct",
+            reason="Updated field count",
+            replacement_items=[{**event["items"][0], "quantity": 8}],
+        ),
+    )
+    assert changed.status_code == 200
+    assert changed.json()["physical_delivery_confirmed"] is False
+    old = client.get(BASE + f"/deliveries/{result.json()['delivery_id']}", headers=coord)
+    assert old.json()["physical_delivery_confirmed"] is False
+    check = BASE + "/reconciliation"
+    assert "obsolete_evidence" in {
+        row["code"] for row in client.get(check, headers=coord).json()["discrepancies"]
+    }
+    assert partial([event["event_id"]]).status_code == 409
+    direct = _field_event(te)
+    direct["expected_version"] = changed.json()["assignment_version"]
+    assert client.post(BASE + "/deliveries", json=direct, headers=auth).status_code == 200
+    assert (
+        client.put(
+            url + "/" + direct["event_id"] + "/review", json=review, headers=coord
+        ).status_code
+        == 200
+    )
+    updated = partial([direct["event_id"]])
+    assert updated.status_code == 200
+    assert updated.json()["evidence_event_ids"] == [direct["event_id"]]
+    assert "obsolete_evidence" not in {
+        row["code"] for row in client.get(check, headers=coord).json()["discrepancies"]
+    }

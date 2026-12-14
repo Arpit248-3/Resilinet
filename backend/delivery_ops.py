@@ -167,7 +167,9 @@ def _delivery_detail_tx(s, scope: str, did: str, *, dup: bool = False) -> Delive
         signature_status=st.signature_status if st else "signature_pending",
         requires_reconciliation=bool(st.requires_reconciliation) if st else False,
         physical_delivery_confirmed=(
-            (st.evidence_status if st else rec.evidence_status_at_commit) == "verified_evidence"
+            st is not None
+            and st.record_status == "current"
+            and st.evidence_status == "verified_evidence"
         ),
         reported_at=rec.reported_at,
         received_at=rec.received_at,
@@ -278,11 +280,18 @@ def _apply_custody_delivery_and_enqueue_tx(
     correction_reason: str | None = None,
     expected_version_for_obs: int = 1,
     skip_lifecycle_update: bool = False,
+    promote_observation: bool = False,
 ) -> str:
     """Shared atomic custody deduction, validated delivery record creation, and signing job enqueueing."""
     from backend.inventory_ops import _append_ledger, _update_assignment_lifecycle
 
     aid = task.assignment_id
+    existing_observation = s.scalar(
+        select(delivery_events.c.assignment_id).filter_by(disaster_id=scope, event_id=event_id)
+    )
+    # Only the explicit confirmation command may promote a stored field observation.
+    if existing_observation != (aid if promote_observation else None):
+        raise Problem(409, "conflict")
     did = str(uuid4())
     origin: Literal["volunteer", "coordinator"] = (
         "volunteer" if actor.role == "volunteer" else "coordinator"
@@ -389,11 +398,7 @@ def _apply_custody_delivery_and_enqueue_tx(
         _update_assignment_lifecycle(s, scope, aid, task.version, v2_st, new_life, at)
 
     # Ensure backing observation record exists BEFORE inserting deliveries (FK event_id -> delivery_observations).
-    obs_created = False
-    if not s.scalar(
-        select(delivery_events.c.event_id).filter_by(disaster_id=scope, event_id=event_id)
-    ):
-        obs_created = True
+    if not promote_observation:
         s.execute(
             delivery_events.insert().values(
                 disaster_id=scope,
@@ -457,7 +462,7 @@ def _apply_custody_delivery_and_enqueue_tx(
             user_id=actor.user,
         )
     )
-    if obs_created:
+    if not promote_observation:
         s.execute(
             delivery_observation_states.insert().values(
                 disaster_id=scope,
@@ -645,6 +650,20 @@ def confirm_delivery(
         if existing:
             if (existing.confirmed_by_id, existing.payload_fingerprint) != (actor.user, fp):
                 raise Problem(409, "conflict")
+            # Older hashes cover the normalized stock lines but omit these audit fields.
+            original = json.loads(
+                s.scalar(
+                    select(delivery_events.c.original_json).filter_by(
+                        disaster_id=scope, event_id=ev_id
+                    )
+                )
+            )
+            if "reconcile_assignment_change" not in original:
+                raise Problem(409, "conflict")
+            prior = DeliveryConfirmRequest.model_validate(original)
+            for field in ("location", "reconcile_assignment_change", "reason"):
+                if getattr(prior, field) != getattr(item, field):
+                    raise Problem(409, "conflict")
             return _delivery_detail_tx(s, scope, existing.delivery_id, dup=True)
 
         task, st_row = _authorize_delivery_and_load(
@@ -743,6 +762,8 @@ def confirm_observed_delivery(
         rev = s.execute(select(reviews).filter_by(disaster_id=scope, event_id=ev_id)).first()
         dec = s.execute(select(decisions).filter_by(disaster_id=scope, event_id=ev_id)).first()
 
+        if dec and dec.decision == "rejected":
+            raise Problem(409, "evidence_rejected")
         parsed = Observation.model_validate_json(obs_row.original_json)
         aid = obs_row.assignment_id
         exp_ver = item.expected_assignment_version or parsed.expected_version
@@ -843,6 +864,7 @@ def confirm_observed_delivery(
             reason=item.reason or "observed_delivery_confirmed",
             correlation=correlation,
             expected_version_for_obs=parsed.expected_version,
+            promote_observation=True,
         )
         view = _delivery_detail_tx(s, scope, did, dup=False)
         s.execute(
@@ -1045,7 +1067,7 @@ def correct_or_reverse_delivery(
                 fp=rep_fp,
                 evidence_kind="reconciliation",
                 evidence_ref=old_did,
-                evidence_status=old_st.evidence_status,
+                evidence_status="needs_review",
                 requires_reconciliation=False,
                 original_json=item.model_dump_json(),
                 req_id_for_ledger=f"{req_id}:rep",
