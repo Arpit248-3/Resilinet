@@ -74,11 +74,15 @@ function toOperations(sc: SimScenario, baseOps: Operations): Operations {
         village: s.villages.find((v) => v.id === report.village_id)!,
       }
     })
-    .sort((a, b) => Number(!!b.emergency) - Number(!!a.emergency) || (b.priority ?? -1) - (a.priority ?? -1))
+    .sort(
+      (a, b) => Number(!!b.emergency) - Number(!!a.emergency) || (b.priority ?? -1) - (a.priority ?? -1),
+    )
 
   return {
     ...s,
-    reports: cases.map(({ detail: _d, assessment: _a, priority: _p, emergency: _e, village: _v, ...r }) => r),
+    reports: cases.map(
+      ({ detail: _d, assessment: _a, priority: _p, emergency: _e, village: _v, ...r }) => r,
+    ),
     sites,
     cases,
     active: cases.filter((r) => r.status !== 'resolved'),
@@ -149,13 +153,12 @@ export default function Simulation({ ops }: { ops: Operations }) {
     },
   ]
 
-  const matchingSos = simBundle.sosExamples.find(
-    (ex) => ex.text.trim() === customSosText.trim(),
-  )
+  const matchingSos = simBundle.sosExamples.find((ex) => ex.text.trim() === customSosText.trim())
 
   const draftModified =
     village.hazard_severity !== ops.villages.find((v) => v.id === village.id)?.hazard_severity ||
-    village.connectivity_estimate !== ops.villages.find((v) => v.id === village.id)?.connectivity_estimate ||
+    village.connectivity_estimate !==
+      ops.villages.find((v) => v.id === village.id)?.connectivity_estimate ||
     inventory.some((i, idx) => i.on_hand !== ops.inventory[idx]?.on_hand) ||
     roads.some((r, idx) => r.blocked !== ops.roads[idx]?.blocked)
 
@@ -215,9 +218,8 @@ export default function Simulation({ ops }: { ops: Operations }) {
 
       {disaster && (
         <p className="notice teal">
-          Isolated simulation sandbox: the 12 recorded Python-engine presets below do not touch or
-          erase live database reports. Arbitrary custom HTTP simulation via{' '}
-          <code>POST /api/simulation/run</code> remains blocked pending OpenAPI v0.2 contract approval.
+          Isolated simulation sandbox: the 12 recorded Python-engine presets below do not touch or erase
+          live database reports. Exercise coordinators can run the Willow Bend drill in Operations.
         </p>
       )}
 
@@ -239,9 +241,8 @@ export default function Simulation({ ops }: { ops: Operations }) {
         <div className="stack">
           <p className="notice amber">
             <AlertTriangle /> Synthetic simulation lab powered by actual Python{' '}
-            <code>FloodSimulation</code>, <code>Phase3Engine</code>, and{' '}
-            <code>LocalIntelligence</code> outputs. Never alters citizen outbox reports or live
-            operational state. Live arbitrary server mutations are pending backend integration.
+            <code>FloodSimulation</code>, <code>Phase3Engine</code>, and <code>LocalIntelligence</code>{' '}
+            outputs. Never alters citizen outbox reports or live operational state.
           </p>
 
           <section className="panel">
@@ -387,9 +388,10 @@ export default function Simulation({ ops }: { ops: Operations }) {
                 ) : (
                   <>
                     <h3>
-                      {[simOps.depots[0]?.name ?? 'Depot', ...primaryLegs.map((r) => simOps.name(r.destination_node_id))].join(
-                        ' → ',
-                      )}
+                      {[
+                        simOps.depots[0]?.name ?? 'Depot',
+                        ...primaryLegs.map((r) => simOps.name(r.destination_node_id)),
+                      ].join(' → ')}
                     </h3>
                     <p className="teal">
                       {(activeRoute.distance_m! / 1000).toFixed(2)} km · {primaryLegs.length} segments
@@ -402,12 +404,15 @@ export default function Simulation({ ops }: { ops: Operations }) {
                   <div className="meter-card">
                     <div className="between">
                       <b className="blue">Alternative route available</b>
-                      <span>{(activeRouteReview.alternative.route.distance_m! / 1000).toFixed(2)} km</span>
+                      <span>
+                        {(activeRouteReview.alternative.route.distance_m! / 1000).toFixed(2)} km
+                      </span>
                     </div>
                     <small>
-                      {[simOps.depots[0]?.name ?? 'Depot', ...altLegs.map((r) => simOps.name(r.destination_node_id))].join(
-                        ' → ',
-                      )}{' '}
+                      {[
+                        simOps.depots[0]?.name ?? 'Depot',
+                        ...altLegs.map((r) => simOps.name(r.destination_node_id)),
+                      ].join(' → ')}{' '}
                       · cost {activeRouteReview.alternative.weighted_cost?.toFixed(0)}
                     </small>
                   </div>
@@ -419,7 +424,9 @@ export default function Simulation({ ops }: { ops: Operations }) {
                     return (
                       <p key={ex.road_id}>
                         <b className="red">{code(ex.road_id)}</b> ·{' '}
-                        {r ? `${simOps.name(r.source_node_id)} → ${simOps.name(r.destination_node_id)}` : ''}{' '}
+                        {r
+                          ? `${simOps.name(r.source_node_id)} → ${simOps.name(r.destination_node_id)}`
+                          : ''}{' '}
                         · <span className="muted">{ex.reason}</span>
                       </p>
                     )
@@ -454,7 +461,12 @@ export default function Simulation({ ops }: { ops: Operations }) {
                     <BarChart data={comparisonChart}>
                       <CartesianGrid vertical={false} stroke="#263447" />
                       <XAxis dataKey="metric" tick={{ fontSize: 12, fill: '#c7d5ea' }} />
-                      <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11, fill: '#abbad1' }} width={40} />
+                      <YAxis
+                        domain={[0, 100]}
+                        unit="%"
+                        tick={{ fontSize: 11, fill: '#abbad1' }}
+                        width={40}
+                      />
                       <Tooltip
                         contentStyle={{
                           backgroundColor: '#111b2a',
@@ -464,8 +476,20 @@ export default function Simulation({ ops }: { ops: Operations }) {
                         }}
                       />
                       <Legend wrapperStyle={{ fontSize: '12px' }} />
-                      <Bar dataKey="fcfs" name="FCFS %" fill="#ffc065" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                      <Bar dataKey="priority" name="Priority %" fill="#43dfc6" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar
+                        dataKey="fcfs"
+                        name="FCFS %"
+                        fill="#ffc065"
+                        radius={[4, 4, 0, 0]}
+                        isAnimationActive={false}
+                      />
+                      <Bar
+                        dataKey="priority"
+                        name="Priority %"
+                        fill="#43dfc6"
+                        radius={[4, 4, 0, 0]}
+                        isAnimationActive={false}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -498,7 +522,12 @@ export default function Simulation({ ops }: { ops: Operations }) {
                   </div>
                 </div>
               </div>
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="FCFS vs Priority allocation outcomes">
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="FCFS vs Priority allocation outcomes"
+              >
                 <table>
                   <thead>
                     <tr>
@@ -526,7 +555,8 @@ export default function Simulation({ ops }: { ops: Operations }) {
                           </td>
                           <td>{po.requested}</td>
                           <td>
-                            {fo?.proposed ?? 0} / <span className="amber">{fo?.unmet ?? po.requested}</span>
+                            {fo?.proposed ?? 0} /{' '}
+                            <span className="amber">{fo?.unmet ?? po.requested}</span>
                           </td>
                           <td>
                             <b className="teal">{po.proposed}</b> /{' '}
@@ -556,7 +586,12 @@ export default function Simulation({ ops }: { ops: Operations }) {
               <div className="pad stack">
                 {simOps.villages.map((v) => {
                   const z = simOps.zoneReviews[v.id]
-                  const ev = (activeScenario.evidenceByVillage as Record<string, { contradictory?: boolean; assessment: { confidence: number; reasons: string[] } }>)[v.id]
+                  const ev = (
+                    activeScenario.evidenceByVillage as Record<
+                      string,
+                      { contradictory?: boolean; assessment: { confidence: number; reasons: string[] } }
+                    >
+                  )[v.id]
                   return (
                     <div key={v.id} className="meter-card">
                       <div className="between">

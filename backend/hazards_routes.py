@@ -1,9 +1,10 @@
 """HTTP routes for road graph management, hazard observations/decisions, and safe routing."""
 
-from typing import Any
+import json
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
 from backend import hazards_ops, routing_ops
@@ -17,6 +18,7 @@ from backend.hazards_ops import (
     RoadNodeUpsertRequest,
 )
 from backend.persistence.v7 import road_edges, road_graphs, road_nodes
+from backend.persistence.v9 import road_edge_geometries
 from backend.requests import Changed
 from backend.router import errors
 from backend.routing_ops import (
@@ -79,6 +81,10 @@ def get_road_graph(disaster_id: UUID, identity: Required, request: Request) -> d
         edges = s.execute(
             select(road_edges).filter_by(disaster_id=scope).order_by(road_edges.c.road_id)
         ).all()
+        edge_geoms = {
+            g.road_id: g
+            for g in s.execute(select(road_edge_geometries).filter_by(disaster_id=scope)).all()
+        }
         return {
             "schema_version": 1,
             "disaster_id": scope,
@@ -107,10 +113,48 @@ def get_road_graph(disaster_id: UUID, identity: Required, request: Request) -> d
                     "baseline_hazard_severity": e.baseline_hazard_severity,
                     "mass_limit_kg": e.mass_limit_kg,
                     "version": e.version,
+                    "way_id": edge_geoms[e.road_id].way_id if e.road_id in edge_geoms else None,
+                    "road_name": edge_geoms[e.road_id].road_name
+                    if e.road_id in edge_geoms
+                    else None,
+                    "polyline": (
+                        json.loads(edge_geoms[e.road_id].polyline_json)
+                        if e.road_id in edge_geoms and edge_geoms[e.road_id].polyline_json
+                        else None
+                    ),
+                    "geometry_status": (
+                        "polyline"
+                        if e.road_id in edge_geoms and edge_geoms[e.road_id].polyline_json
+                        else "straight_endpoints"
+                    ),
                 }
                 for e in edges
             ],
         }
+
+
+@router.get("/api/roads/nearest")
+@router.get(BASE + "/roads/nearest")
+def nearest_roads(
+    disaster_id: UUID,
+    latitude: Annotated[float, Query()],
+    longitude: Annotated[float, Query()],
+    identity: Required,
+    request: Request,
+    max_distance_m: Annotated[float, Query(ge=0.0, le=500000.0)] = 5000.0,
+    accuracy_m: Annotated[float | None, Query(ge=0, le=1000000)] = None,
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> dict[str, Any]:
+    return hazards_ops.nearest_road_nodes(
+        request.app.state.engine,
+        str(disaster_id),
+        identity,
+        latitude=latitude,
+        longitude=longitude,
+        max_distance_m=max_distance_m,
+        accuracy_m=accuracy_m,
+        limit=limit,
+    )
 
 
 @router.post("/api/hazards")

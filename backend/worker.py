@@ -25,7 +25,7 @@ from backend.integrations import (
     PermanentFailure,
 )
 from backend.logs import record
-from backend.persistence.db import database, now, stamp, write
+from backend.persistence.db import database, now, stamp, worker_heartbeat, write
 from backend.persistence.v1 import analyses, assessments, incidents, jobs, links, reports
 from backend.persistence.v2 import assignments, inventory
 from backend.persistence.v4 import events, transitions
@@ -35,6 +35,7 @@ from backend.persistence.v5 import (
     zone_telemetry,
 )
 from backend.persistence.v6 import assignment_item_custody
+from backend.persistence.v9 import report_locations
 from backend.schemas import SOS, Assessment
 from backend.service import current_link, trace
 
@@ -68,7 +69,26 @@ def _source_key(scope: str, user_id: str, event_id: str) -> str:
 def _load_snapshot(
     session, scope: str, job_event: str, input_version: int, sos: SOS, instant: datetime
 ):
-    rep = session.execute(select(reports).filter_by(disaster_id=scope, event_id=job_event)).first()
+    rep = session.execute(
+        select(
+            reports,
+            report_locations.c.latitude.label("rl_lat"),
+            report_locations.c.longitude.label("rl_lon"),
+            report_locations.c.accuracy_m.label("rl_acc"),
+            report_locations.c.location_source.label("rl_source"),
+            report_locations.c.location_captured_at.label("rl_cap"),
+            report_locations.c.landmark.label("rl_landmark"),
+            report_locations.c.zone_id.label("rl_zone_id"),
+        )
+        .select_from(
+            reports.outerjoin(
+                report_locations,
+                (report_locations.c.disaster_id == reports.c.disaster_id)
+                & (report_locations.c.event_id == reports.c.event_id),
+            )
+        )
+        .where(reports.c.disaster_id == scope, reports.c.event_id == job_event)
+    ).first()
     entry = dependencies.lookup(session, scope, job_event)
     root_event = entry.root_id if entry and entry.root_id else job_event
     link = current_link(session, scope, root_event)
@@ -89,6 +109,11 @@ def _load_snapshot(
         if state:
             ev_revision = state.evidence_revision
             zone_id = state.zone_id
+    if not zone_id:
+        if rep and rep.rl_zone_id:
+            zone_id = rep.rl_zone_id
+        elif sos.zone_id:
+            zone_id = str(sos.zone_id)
 
     # Load up to 20 ready peer observations for evidence fusion and grouping comparisons.
     latest_links = {}
@@ -107,8 +132,20 @@ def _load_snapshot(
             reports.c.captured_at,
             reports.c.latitude,
             reports.c.longitude,
+            report_locations.c.latitude.label("rl_lat"),
+            report_locations.c.longitude.label("rl_lon"),
+            report_locations.c.location_source.label("rl_source"),
+            report_locations.c.landmark.label("rl_landmark"),
         )
-        .join(events, (events.c.disaster_id == scope) & (events.c.event_id == reports.c.event_id))
+        .select_from(
+            reports.join(
+                events, (events.c.disaster_id == scope) & (events.c.event_id == reports.c.event_id)
+            ).outerjoin(
+                report_locations,
+                (report_locations.c.disaster_id == reports.c.disaster_id)
+                & (report_locations.c.event_id == reports.c.event_id),
+            )
+        )
         .where(
             reports.c.disaster_id == scope,
             reports.c.event_id != job_event,
@@ -120,6 +157,14 @@ def _load_snapshot(
     peers = []
     for p in peer_rows:
         p_sos = SOS.model_validate_json(p.original_json)
+        p_lat = p.rl_lat if p.rl_lat is not None else p.latitude
+        p_lon = p.rl_lon if p.rl_lon is not None else p.longitude
+        p_landmark = (
+            p.rl_landmark
+            if p.rl_landmark is not None
+            else (p_sos.location.landmark if p_sos.location else None)
+        )
+        p_src = p.rl_source or (p_sos.location.source if p_sos.location else None)
         peers.append(
             PeerObservation(
                 event_id=UUID(p.event_id),
@@ -131,8 +176,10 @@ def _load_snapshot(
                 incident_id=UUID(latest_links[p.event_id])
                 if latest_links.get(p.event_id)
                 else None,
-                coordinates=(p.latitude, p.longitude) if p.latitude is not None else None,
+                coordinates=(p_lat, p_lon) if p_lat is not None and p_lon is not None else None,
                 affected_people=p_sos.affected_people,
+                landmark=p_landmark,
+                location_source=p_src,
             )
         )
 
@@ -197,6 +244,20 @@ def _load_snapshot(
                     )
                 )
 
+    rep_lat = rep.rl_lat if rep and rep.rl_lat is not None else (rep.latitude if rep else None)
+    rep_lon = rep.rl_lon if rep and rep.rl_lon is not None else (rep.longitude if rep else None)
+    rep_acc = rep.rl_acc if rep and rep.rl_acc is not None else (rep.accuracy_m if rep else None)
+    rep_src = (rep.rl_source if rep and rep.rl_source else None) or (
+        sos.location.source if sos.location else None
+    )
+    rep_loc_cap = (
+        datetime.fromisoformat(rep.rl_cap)
+        if rep and rep.rl_cap
+        else (sos.location.captured_at if sos.location else None)
+    )
+    rep_landmark = (rep.rl_landmark if rep and rep.rl_landmark else None) or (
+        sos.location.landmark if sos.location else None
+    )
     return AnalysisSnapshot(
         disaster_id=UUID(scope),
         event_id=UUID(job_event),
@@ -206,11 +267,16 @@ def _load_snapshot(
         evidence_revision=ev_revision,
         as_of=instant.astimezone(UTC),
         source_key=_source_key(scope, rep.user_id, job_event),
-        coordinates=(rep.latitude, rep.longitude) if rep.latitude is not None else None,
+        coordinates=(rep_lat, rep_lon) if rep_lat is not None and rep_lon is not None else None,
         peers=tuple(peers),
         zone=zone_ctx,
         requested_units=requested_units,
         fulfilled_units=fulfilled_units,
+        location_source=rep_src,
+        location_accuracy_m=rep_acc,
+        location_captured_at=rep_loc_cap,
+        landmark=rep_landmark,
+        location_verified=False,
     )
 
 
@@ -568,8 +634,12 @@ def process_one(engine: Engine, settings: Settings, worker_id: str, analyzer: An
 def run(settings: Settings, analyzer: Analyzer, *, once=False):
     engine = database(settings)
     worker = str(uuid4())
+    next_beat = 0
     while True:
         try:
+            if not once and time.monotonic() >= next_beat:
+                worker_heartbeat(engine, "analysis")
+                next_beat = time.monotonic() + 10
             worked = process_one(engine, settings, worker, analyzer)
         except (SQLAlchemyError, OSError):
             record("worker.storage_error", uuid4())

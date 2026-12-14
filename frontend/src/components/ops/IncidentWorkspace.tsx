@@ -142,6 +142,7 @@ export function IncidentWorkspace({
   intelByIncident,
   openIntel,
   onInspectIncident,
+  onIntelUpdated,
   onRun,
   requestApi,
   onRefresh,
@@ -155,6 +156,7 @@ export function IncidentWorkspace({
   intelByIncident: Record<string, IncidentAssessmentDetail>
   openIntel: Record<string, boolean>
   onInspectIncident: (incidentId: string) => Promise<void>
+  onIntelUpdated?: (incidentId: string, d: IncidentAssessmentDetail) => void
   onRun: (fn: () => Promise<void>) => Promise<void>
   requestApi: <T>(url: string, body?: object, method?: string) => Promise<T>
   onRefresh: () => Promise<void>
@@ -268,7 +270,7 @@ export function IncidentWorkspace({
                   const freshIntel = await requestApi<IncidentAssessmentDetail>(
                     '/incidents/' + i.incident_id + '/assessment',
                   )
-                  intelByIncident[i.incident_id] = freshIntel
+                  onIntelUpdated?.(i.incident_id, freshIntel)
                 })
               }}
             >

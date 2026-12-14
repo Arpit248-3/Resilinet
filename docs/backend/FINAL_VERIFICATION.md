@@ -1,5 +1,9 @@
 # Final verification report
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
 ## Integrated baseline · 14 December 2026
 
 Branch `integration/full-system` unites Himanshu's hardened backend (`himanshu/backend-integration` through `75f4905`) with Arpit's frontend, contracts, intelligence, and decision-engine packages (`origin/feat/arpit-development` merged through `68428e3`, preserving `ebe235b` and `5c3b015`), integrated in `647a411`, hardened in `aa87b05` (delivery replay/channel separation, explicit observation promotion, rejected observation block, current-evidence custody fulfillment accounting, explicit `.select_from(delivery_events)` join fix, obsolete-evidence reconciliation, and three regression tests), and verified in this final engineering gate. Arpit's separate `origin/feat/arpit-preintegration` (`8043063`) experimental `/api/v1` responder branch was inspected and intentionally left unmerged so working connected flows are preserved without protocol breakage.
@@ -64,4 +68,16 @@ Executed with `uv run --locked --with psutil python -m tests.load_exercise --sec
 | 8. Arpit integration (`RN05`, `RN51-RN55`, `RN80`)                                       | **Implemented and verified**                      | `engine_adapter.py`, `assessments.py`, `intelligence/`, `decision_engine/`, `frontend/`, merged `origin/feat/arpit-development` `68428e3`; `origin/feat/arpit-preintegration` `8043063` kept separate as `/api/v1` draft       |
 | 9. Prototype `/api/v1/*` operational endpoints (except `/api/v1/health`)                 | **Not applicable**                                | Deliberately unimplemented in connected build (`frontend/src/api/operational.ts` & `fieldDelivery.ts` target hardened `/api/*` and `/api/disasters/{id}/*`); `contracts/openapi.yaml` `/api/v1/health` (`getHealth`) preserved |
 | 10. Physical Android handset live-backend E2E & SMS/mesh radio                           | **Implemented but not fully verified / Deferred** | Chromium geolocation E2E passes (`390x844` + `test_acceptance.py`); Arpit's Motorola Edge 60 Pro ADB run exercised Vite `exercise.ts` only; real Android -> FastAPI E2E and SMS/mesh relay are unexecuted / out of MVP scope   |
-| 11. Full 10-minute sustained soak & external HA infrastructure                           | **Implemented but not fully verified / Deferred** | `tests/load_exercise.py` verified through `--seconds 60` (`716` reports, `0` findings); full `--seconds 600` run, hosted TLS, off-host HA failover & external audit anchoring remain operational/deployment work               |
+| 11. Full 10-minute sustained soak & external HA infrastructure                           | **Implemented but not fully verified / Deferred** | `tests/load_exercise.py` verified through `--seconds 60` (`716` reports, `0` findings on `0008`) and `--seconds 20` (`678` reports, `0` findings on `0009`); full `--seconds 600` run, hosted TLS, HA failover & audit anchoring remain ops work |
+
+## Phase H1–H12 Final Completion Verification (`feat/backend-final`, `HEAD = 0009`)
+
+- Executed post-edit across `feat/backend-final` (`alembic upgrade head` -> `0009 (head)`, `alembic check` clean, `75` app tables / `76` SQLite tables, `110` OpenAPI paths):
+  - `tests/`: **154 passed, 0 failed, 0 skipped** (`217.90s`, including all `tests/test_gps_telemetry_missions.py` & `tests/test_live_simulation_geo.py` suites).
+  - `backend/tests/`: **32 passed, 0 failed, 0 skipped** (`4.15s`).
+  - `intelligence/tests` + `decision_engine/tests/` (excluding YAML-optional `test_simulation.py`): **191 passed, 0 failed, 0 skipped** (`1.15s`).
+  - `browser_tests/`: **7 passed, 0 failed, 0 skipped** (`38.22s`, connected `VITE_DISASTER_ID` build).
+  - `frontend/` (`npm test`): **32 passed, 0 failed, 0 skipped** (`43.6s`).
+  - Combined executed total: **416 passed, 0 failed, 0 skipped**.
+  - Load/reconnect drill (`tests/load_exercise.py --seconds 20`): `persisted=678, jobs={"completed": 678}, discrepancies=0`.
+  - See [`../BACKEND_FINAL_VERIFICATION.md`](../BACKEND_FINAL_VERIFICATION.md), [`../FINAL_FRONTEND_BACKEND_CONTRACT.md`](../FINAL_FRONTEND_BACKEND_CONTRACT.md), and [`../BACKEND_FINAL_HANDOFF.md`](../BACKEND_FINAL_HANDOFF.md).

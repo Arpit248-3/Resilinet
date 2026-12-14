@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from backend.config import DEMO_USER, Settings
 from backend.engine_adapter import ArpitIntelligenceAdapter
+from backend.integrations import arpit_probes
 from backend.main import create_app
 from backend.maintenance import DEMO_DISASTER as D
 from backend.maintenance import seed
@@ -40,14 +41,14 @@ def require_exercise(settings):
 def build():
     settings = Settings()
     require_exercise(settings)
-    app = create_app(settings)
+    app = create_app(settings, arpit_probes())
     app.mount(
         "/", StaticFiles(directory=Path(__file__).resolve().parents[1] / "frontend/dist", html=True)
     )
     return app
 
 
-def prepare(settings, password, volunteer_password, *, base_only=False):
+def prepare(settings, password, volunteer_password, *, base_only=False, replay_first=False):
     from fastapi.testclient import TestClient
 
     require_exercise(settings)
@@ -182,17 +183,18 @@ def prepare(settings, password, volunteer_password, *, base_only=False):
             ):
                 event = uid("sos" + str(i))
                 auth = client.headers.pop("Authorization")
-                r = client.post(
-                    BASE + "/sos",
-                    headers={"X-Report-Capability": os.urandom(32).hex()},
-                    json=dict(
-                        schema_version=1,
-                        event_id=event,
-                        captured_at=stamp(now() - timedelta(minutes=age)),
-                        text=description,
-                        affected_people=people,
-                    ),
+                capability = {"X-Report-Capability": os.urandom(32).hex()}
+                payload = dict(
+                    schema_version=1,
+                    event_id=event,
+                    captured_at=stamp(now() - timedelta(minutes=age)),
+                    text=description,
+                    affected_people=people,
                 )
+                r = client.post(BASE + "/sos", headers=capability, json=payload)
+                if replay_first and i == 0:
+                    r.raise_for_status()
+                    r = client.post(BASE + "/sos", headers=capability, json=payload)
                 client.headers["Authorization"] = auth
                 r.raise_for_status()
                 send(
@@ -233,14 +235,39 @@ def prepare(settings, password, volunteer_password, *, base_only=False):
     return engine
 
 
+def ensure(settings, password, volunteer_password):
+    """Seed only an empty demo. Validate existing identities and keys without rewriting them."""
+    from backend.security import verify_password
+    from backend.trust_ops import resolve_active_signing_key
+
+    require_exercise(settings)
+    engine = database(settings)
+    with engine.connect() as conn:
+        scopes = conn.scalars(select(v1.disasters.c.disaster_id)).all()
+        if scopes:
+            if scopes != [D]:
+                raise ValueError("Unrelated database. Choose a new demo directory.")
+            for actor, secret in ((DEMO_USER, password), (uid("field"), volunteer_password)):
+                stored = conn.scalar(
+                    select(v3.credentials.c.password_hash).filter_by(user_id=actor)
+                )
+                if not stored or not verify_password(stored, secret):
+                    raise ValueError("Use the original demo credentials or a fresh directory.")
+            resolve_active_signing_key(conn, settings, D)
+            if not conn.scalar(select(v1.reports.c.event_id).filter_by(disaster_id=D)):
+                raise ValueError("Incomplete demo. Choose a fresh directory.")
+            return
+    prepare(settings, password, volunteer_password).dispose()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-only", action="store_true")
+    parser.add_argument("--ensure", action="store_true")
     args = parser.parse_args()
-    prepare(
-        Settings(),
-        os.environ["RESILINET_DEMO_TOKEN"],
-        os.environ["RESILINET_FIELD_PASSWORD"],
-        base_only=args.base_only,
-    )
+    credentials = (os.environ["RESILINET_DEMO_TOKEN"], os.environ["RESILINET_FIELD_PASSWORD"])
+    if args.ensure:
+        ensure(Settings(), *credentials)
+    else:
+        prepare(Settings(), *credentials, base_only=args.base_only)
     print("Synthetic exercise ready", D)

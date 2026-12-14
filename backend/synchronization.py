@@ -7,11 +7,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import AwareDatetime, Field, SecretStr, SkipValidation, StrictInt, ValidationError
+from pydantic import (
+    AwareDatetime,
+    Field,
+    SecretStr,
+    SkipValidation,
+    StrictInt,
+    ValidationError,
+)
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from backend import evidence, service
+from backend import evidence, responders, service
 from backend.errors import Problem
 from backend.persistence.db import locked
 from backend.persistence.v1 import jobs
@@ -49,11 +56,15 @@ class DeliveryItem(Observation, Transport):
     event_type: Literal["delivery"]
 
 
+class TelemetryItem(responders.TelemetrySubmitRequest, Transport):
+    event_type: Literal["telemetry"]
+
+
 class Batch(V1):
     batch_id: UUID
     disaster_id: UUID
-    # Expose both schemas to OpenAPI but defer validation to each independent transaction.
-    events: tuple[SkipValidation[ReportItem | DeliveryItem], ...] = Field(
+    # Expose all event schemas to OpenAPI but defer validation to each independent transaction.
+    events: tuple[SkipValidation[ReportItem | DeliveryItem | TelemetryItem], ...] = Field(
         min_length=1, max_length=50
     )
 
@@ -121,6 +132,22 @@ def submit_one(state, scope, raw, index, identity, correlation, client_id):
             status="duplicate" if duplicate else "accepted",
             received_at=received,
             evidence_status=result.status,
+        )
+    if raw.get("event_type") == "telemetry":
+        if not identity:
+            raise Problem(401, "unauthorized")
+        data = TelemetryItem.model_validate(raw)
+        req = responders.TelemetrySubmitRequest.model_validate(
+            data.model_dump(include=set(responders.TelemetrySubmitRequest.model_fields))
+        )
+        res = responders.ingest_telemetry(state.engine, scope, identity, req, correlation)
+        return Result(
+            index=index,
+            event_id=req.event_id,
+            server_ref=req.event_id,
+            status="duplicate" if res.status == "duplicate" else "accepted",
+            error_code=res.rejection_reason,
+            received_at=res.received_at,
         )
 
     data = ReportItem.model_validate(raw)

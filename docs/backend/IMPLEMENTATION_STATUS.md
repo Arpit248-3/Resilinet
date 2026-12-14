@@ -1,6 +1,10 @@
 # Implementation status
 
-## Current integrated build
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
+## Earlier integrated build
 
 The entries below describe earlier milestones. The current branch `integration/full-system` includes SQLite 0008, 82 OpenAPI paths, React guest, coordinator and volunteer flows, the Python engines, explicit exercise data and reconciliation. See [verification](FINAL_VERIFICATION.md), [startup](HANDOFF.md) and [contracts](INTEGRATION_CONTRACTS.md). Only the connected build uses the operational endpoints. The default PWA remains a separate exercise.
 

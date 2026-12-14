@@ -1,5 +1,9 @@
 # Test matrix
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
 ## Integration gate
 
 The [final run](FINAL_VERIFICATION.md) supersedes historical path counts and integration availability. Default pytest discovery spans `tests/`, `backend/tests/`, `decision_engine/tests/`, and `intelligence/tests/`. Verified totals across all suites on `integration/full-system`:
@@ -346,3 +350,18 @@ Verified across `130 passed in 159.95s` backend tests (`tests/test_deliveries_tr
 | Production missing key dir fail-closed, private keys omitted from public endpoints/logs, sensitive PII excluded from RFC 8785 receipts, evidence vs signature separation (`physical_delivery_confirmed` `False` until `verified_evidence`), zero side effects across repeated `/api/receipts/verify`, tampered quantity/assignment/disaster/unit/key/issuer, attacker Ed25519 key & extra `public_key_b64` rejection (`422`), malformed sig (`422`), backend restart retaining active trust, key rotation preserving `valid_retired`, revoked/compromised key trust rejection & warning | `test_receipt_verification_tampering_attackers_pii_rotation_revocation_and_restart` |
 | Incident partial-needs resolution blocked (`409`), coordinator delivery correction reversing erroneous quantities back into `in_transit_qty` via `count_adjustment`, replacement linked receipt (`supersedes_delivery_id`, `supersedes_receipt_id`), original receipt marked `superseded`, immutable rows retained | `test_delivery_correction_preserves_originals_and_partial_incident_honesty` |
 | Stage 8 index query plan checks (`ix_deliv_obs_records_assign`, `ix_deliv_obs_state`, `ix_delivery_records_assign`, `ix_delivery_states_sig`, `ix_signing_keys_status`, `ix_receipt_jobs_due`, `ix_receipt_records_assign`, `ix_delivery_corr_orig`), OpenAPI path count (`70`), and `0008` readiness (`HEAD=0008`, `68` app tables / `69` SQLite tables) | `test_storage.py`, `test_api.py`, `test_live.py` |
+
+### Citizen GPS, Responder Missions, Foreground Telemetry, Live AI, Simulation Sandbox & Geo Polylines (`0009`, `tests/test_gps_telemetry_missions.py`, `tests/test_live_simulation_geo.py`)
+
+Verified on branch `feat/backend-final` across **154 passed in `tests/` (`0` failed, `0` skipped)**, **7 passed in `browser_tests/`**, **32 passed in `frontend/` Playwright**, and **191 passed in `intelligence/tests` + `decision_engine/tests`** (`decision_engine/tests/test_simulation.py` requires optional `yaml`/`jsonschema` outside `uv.lock`). See [`../BACKEND_FINAL_VERIFICATION.md`](../BACKEND_FINAL_VERIFICATION.md).
+
+| Case | Test |
+| --- | --- |
+| Structured citizen GPS (`latitude`, `longitude`, `accuracy_m`, `source`, `captured_at`, `landmark`, `zone_id`), duplicate idempotent replay (`200`), conflicting GPS rejection (`409`), and restart persistence across new ASGI app instance | `test_citizen_gps_persistence_idempotency_conflict_and_restart` |
+| Missing GPS preserved (`location_status: "unavailable"`), out-of-range/unpaired coords & unknown `zone_id` (`422`), stale timestamp flagging (`clock_suspect: true`), guest `/status` PII omission, cross-citizen/volunteer/cross-disaster isolation (`404` / `401`) | `test_citizen_gps_missing_invalid_stale_and_authorization` |
+| Scoped responder mission retrieval (`401`/`403`/`404`), `assigned -> acknowledged -> en_route -> arrived` state enforcement (`409` out-of-order & duplicate ack), custody separation (no auto-pickup/auto-delivery), mid-mission reassignment locking prior volunteer (`409 assignment_reassigned`), cancel blocking, and `0` reconciliation findings | `test_responder_mission_lifecycle_access_and_safety_guards` |
+| Route closure hazard invalidating calculated route and blocking mission transition to `en_route` (`409 route_stale` / `route_blocked_by_hazard`) | `test_en_route_blocked_by_invalidated_route` |
+| Explicit `/location-sharing/start` consent gate (`409 sharing_inactive` prior), availability transitions, coordinator-only `/positions` (`403` otherwise), `user_id` spoofing & future clock rejection (`422`), out-of-order delayed sample (`ignored_stale`), log coordinate redaction, monotonic stop barrier across `/api/sync` (`sharing_stopped`), `<= 50` rolling event retention window, and `fresh`/`stale` classification | `test_responder_telemetry_consent_out_of_order_stop_barrier_and_window` |
+| Read-only `POST .../intelligence/analyze` delegating to Arpit `intelligence.review_sos` (`advisory_only: true`, `persisted: false`), `403` citizen guard, zero DB writes, and explicit `503 engine_unavailable` on simulated failure/timeout | `test_live_sos_intelligence_analysis_read_only_and_degraded_honesty` |
+| Read-only `POST .../simulation/run` delegating to `decision_engine.orchestrator.run_live_simulation` + `review_sos` + `fuse_evidence`, deterministic seed hashing, `403` volunteer/citizen guard, `422` bad references, and zero DB mutations | `test_live_simulation_api_determinism_isolation_and_permissions` |
+| Multi-vertex road polyline storage & directional stitching, honest `straight_endpoints` without fabrication, `/roads/nearest` Haversine snapping & NaN/range rejection (`422`), connected E2E SOS -> pickup -> telemetry -> deliver -> Ed25519 verify -> `/api/dashboard` `freshness` & `?since=` incremental polling with `0` reconciliation findings | `test_road_edge_polyline_stitching_snapping_and_connected_dashboard_workflow` |

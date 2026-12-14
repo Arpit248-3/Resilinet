@@ -27,6 +27,7 @@ from backend.persistence.v7 import (
     road_nodes,
     route_recalculation_jobs,
 )
+from backend.persistence.v9 import road_edge_geometries
 from backend.requests import Command
 from backend.schemas import V1, AwareDatetime, ClientTime, Model
 from backend.security import authorize, reading
@@ -107,6 +108,20 @@ class RoadNodeUpsertRequest(Command):
     scenario_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class PolylineVertex(Model):
+    latitude: StrictFloat | StrictInt = Field(ge=-90, le=90)
+    longitude: StrictFloat | StrictInt = Field(ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def validate_finite(self):
+        if any(
+            isinstance(x, bool) or not math.isfinite(float(x))
+            for x in (self.latitude, self.longitude)
+        ):
+            raise ValueError("Non-finite coordinate")
+        return self
+
+
 class RoadEdgeUpsertRequest(Command):
     expected_version: StrictInt = Field(ge=0, le=2147483647)
     source_node_id: UUID
@@ -117,6 +132,9 @@ class RoadEdgeUpsertRequest(Command):
     mass_limit_kg: StrictInt | None = Field(default=None, ge=1, le=1_000_000)
     simulation_mode: StrictBool = False
     scenario_id: str | None = Field(default=None, min_length=1, max_length=64)
+    polyline: list[PolylineVertex] | None = Field(default=None, min_length=2, max_length=200)
+    way_id: str | None = Field(default=None, min_length=1, max_length=64)
+    road_name: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def validate_endpoints(self):
@@ -395,6 +413,18 @@ def upsert_road_edge(
         for nid in (src_id, dst_id):
             if not s.scalar(select(road_nodes.c.node_id).filter_by(disaster_id=sc, node_id=nid)):
                 raise Problem(404, "not_found")
+        if item.polyline:
+            for node_id, point in ((src_id, item.polyline[0]), (dst_id, item.polyline[-1])):
+                node = s.execute(
+                    select(road_nodes).filter_by(disaster_id=sc, node_id=node_id)
+                ).one()
+                if (
+                    node.latitude is None
+                    or node.longitude is None
+                    or _haversine_m(node.latitude, node.longitude, point.latitude, point.longitude)
+                    > 15
+                ):
+                    raise Problem(422, "geometry_endpoint_mismatch")
         modes_json = json.dumps(sorted(set(item.allowed_modes)))
         existing = s.execute(select(road_edges).filter_by(disaster_id=sc, road_id=rid)).first()
         if existing:
@@ -435,6 +465,48 @@ def upsert_road_edge(
                     updated_at=at,
                 )
             )
+        if item.polyline is not None or item.way_id is not None or item.road_name is not None:
+            poly_json = (
+                json.dumps(
+                    [
+                        {"latitude": float(pt.latitude), "longitude": float(pt.longitude)}
+                        for pt in item.polyline
+                    ]
+                )
+                if item.polyline is not None
+                else None
+            )
+            geom_row = s.execute(
+                select(road_edge_geometries).filter_by(disaster_id=sc, road_id=rid)
+            ).first()
+            if geom_row:
+                s.execute(
+                    update(road_edge_geometries)
+                    .filter_by(disaster_id=sc, road_id=rid)
+                    .values(
+                        polyline_json=poly_json
+                        if poly_json is not None
+                        else geom_row.polyline_json,
+                        way_id=item.way_id if item.way_id is not None else geom_row.way_id,
+                        road_name=item.road_name
+                        if item.road_name is not None
+                        else geom_row.road_name,
+                        version=geom_row.version + 1,
+                        updated_at=at,
+                    )
+                )
+            else:
+                s.execute(
+                    road_edge_geometries.insert().values(
+                        disaster_id=sc,
+                        road_id=rid,
+                        polyline_json=poly_json,
+                        way_id=item.way_id,
+                        road_name=item.road_name,
+                        version=1,
+                        updated_at=at,
+                    )
+                )
         new_gv = graph.graph_version + 1
         s.execute(
             update(road_graphs)
@@ -465,6 +537,74 @@ def upsert_road_edge(
         Changed,
         apply,
     )
+
+
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * (math.sin(dl / 2) ** 2)
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def nearest_road_nodes(
+    engine,
+    scope: str,
+    identity,
+    *,
+    latitude: float,
+    longitude: float,
+    max_distance_m: float = 5000.0,
+    accuracy_m: float | None = None,
+    limit: int = 5,
+) -> dict:
+    """Match GPS coordinates to nearest mapped road_nodes without fabricating missing edges."""
+    if (
+        not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not math.isfinite(max_distance_m)
+        or not (-90 <= latitude <= 90)
+        or not (-180 <= longitude <= 180)
+        or max_distance_m < 0
+    ):
+        raise Problem(422, "invalid_coordinates")
+    with reading(engine) as s:
+        authorize(s, scope, identity, "volunteer", "coordinator")
+        nodes = s.execute(select(road_nodes).filter_by(disaster_id=scope)).all()
+        matches = []
+        for n in nodes:
+            if n.latitude is None or n.longitude is None:
+                continue
+            dist = round(
+                _haversine_m(latitude, longitude, float(n.latitude), float(n.longitude)), 2
+            )
+            if dist + (accuracy_m or 0) <= max_distance_m:
+                matches.append(
+                    {
+                        "node_id": n.node_id,
+                        "name": n.name,
+                        "kind": n.kind,
+                        "zone_id": n.zone_id,
+                        "latitude": n.latitude,
+                        "longitude": n.longitude,
+                        "distance_m": dist,
+                    }
+                )
+        matches.sort(key=lambda item: (item["distance_m"], item["node_id"]))
+        return {
+            "schema_version": 1,
+            "disaster_id": scope,
+            "query": {
+                "latitude": latitude,
+                "longitude": longitude,
+                "max_distance_m": max_distance_m,
+                "accuracy_m": accuracy_m,
+            },
+            "status": "candidates" if matches else "location_not_routable",
+            "matches": matches[:limit],
+            "matched": bool(matches[:limit]),
+        }
 
 
 def submit_hazard_observation(

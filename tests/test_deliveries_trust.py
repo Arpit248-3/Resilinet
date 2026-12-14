@@ -253,6 +253,8 @@ def test_delivery_authorization_partials_concurrency_and_idempotency(client, eng
 
     with TestClient(create_app(te["cfg"], arpit_probes())) as api:
         assert api.get("/api/health").json()["signing"] == "ready"
+        # Only the main operation has keys. Global coverage is therefore incomplete.
+        assert api.get("/api/health/dependencies").json()["signing"] == "degraded"
 
         # 1. Wrong volunteer / citizen / wrong disaster / without pickup -> rejected!
         d_req = {

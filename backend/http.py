@@ -47,6 +47,16 @@ class Limits:
                         (b"x-content-type-options", b"nosniff"),
                     ]
                 )
+                # Keep connected citizen and coordinator views local, including injected resources.
+                if scope.get("path") in ("/", "/index.html"):
+                    message["headers"].append(
+                        (
+                            b"content-security-policy",
+                            b"default-src 'self'; script-src 'self'; connect-src 'self'; "
+                            b"style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                            b"object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+                        )
+                    )
                 if self.settings.environment == "production" and scope.get("scheme") == "https":
                     message["headers"].append((b"strict-transport-security", b"max-age=31536000"))
                 record("request", correlation, status=message["status"])
@@ -90,7 +100,14 @@ class Limits:
             await self.app(scope, replay, respond)
 
         try:
-            await asyncio.wait_for(execute(), self.settings.request_seconds)
+            budget = self.settings.request_seconds
+            if (
+                self.settings.environment == "development"
+                and scope.get("method") == "POST"
+                and scope.get("path", "").rstrip("/").endswith("/simulation/runs")
+            ):
+                budget = self.settings.exercise_seconds
+            await asyncio.wait_for(execute(), budget)
             return
         except TimeoutError:
             status, code = 504, "request_timeout"

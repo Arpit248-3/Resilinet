@@ -1,5 +1,9 @@
 # Operational HTTP and engine contracts
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
 Use the generated [/openapi.json](http://127.0.0.1:8000/openapi.json) for exact field definitions, unions and constraints. The integrated application serves 82 paths at API version 1.2.0. JSON payloads use integer `schema_version` 1 where specified. [Run the connected build](HANDOFF.md) before using these endpoints. The [reconciliation runbook](RECONCILIATION.md) covers review and corrections.
 
 ## Endpoint map
@@ -192,4 +196,12 @@ Use this synthetic shape with a fresh client-generated event_id per new observat
 }
 ```
 
-GET /openapi.json is the executable HTTP schema. See tests/test_api.py, tests/test_advisory.py and tests/test_live.py. No upstream schema was modified. Connected consumers are exercised by browser_tests/test_acceptance.py.
+## Final Backend Completion Extensions (0009, API `v1.2.0`)
+
+See the authoritative full contract in [`docs/FINAL_FRONTEND_BACKEND_CONTRACT.md`](../FINAL_FRONTEND_BACKEND_CONTRACT.md), telemetry spec in [`docs/RESPONDER_TELEMETRY_SPEC.md`](../RESPONDER_TELEMETRY_SPEC.md), and live simulation spec in [`docs/LIVE_SIMULATION_API.md`](../LIVE_SIMULATION_API.md):
+
+- **Citizen GPS & Authorized Report Retrieval (`backend/service.py`, `backend/main.py`)**: `SOS` accepts optional `zone_id` (`UUID`) alongside `location`, hashes `zone_id` into canonical SOS fingerprints when provided, persists structured coordinates in `report_locations` (`0009`), and exposes `GET /api/reports/{event_id}` + `GET /api/disasters/{disaster_id}/reports/{event_id}` strictly to `coordinator` or the report author (`404` otherwise, while `/status` remains non-PII).
+- **Responder Missions & Foreground GPS Telemetry (`backend/responders.py`, `backend/responder_routes.py`, `backend/synchronization.py`)**: Adds `GET .../missions`, `GET .../missions/{id}`, `POST .../assignments/{id}/acknowledge`, `POST .../assignments/{id}/mission-status` (`acknowledged -> en_route -> arrived` with dispatch route safety gate), `GET/PUT .../responders/me/profile|availability`, `POST .../responders/me/location-sharing/start|stop`, `POST .../responders/telemetry` (+ `event_type: "telemetry"` in `/api/sync`), and coordinator-only `GET .../responders/positions` (`fresh | stale | last_known | sharing_stopped | unavailable`).
+- **Live Advisory Inspection, Custom Simulation & Geo Polylines (`backend/live_ops.py`, `backend/hazards_ops.py`, `backend/routing_ops.py`, `backend/dashboard.py`)**: Adds read-only `POST .../intelligence/analyze`, `POST .../simulation/run`, `RoadEdgeUpsertRequest.polyline` / `way_id` / `road_name` stored in `road_edge_geometries`, traversal-directed polyline stitching in `RouteView.geometry`, `GET .../roads/nearest` Haversine node matcher, and `since` + `responder_positions` + `freshness` + derived geo coords in `/api/dashboard`.
+
+GET /openapi.json (`110` paths) is the executable HTTP schema. See `tests/test_api.py`, `tests/test_advisory.py`, `tests/test_live.py`, `tests/test_gps_telemetry_missions.py`, and `tests/test_live_simulation_geo.py`. Connected consumers are exercised by `browser_tests/test_acceptance.py`.

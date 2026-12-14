@@ -286,6 +286,10 @@ def _apply_custody_delivery_and_enqueue_tx(
     from backend.inventory_ops import _append_ledger, _update_assignment_lifecycle
 
     aid = task.assignment_id
+    if supersedes_delivery_id is None and actor.role == "volunteer":
+        from backend.responders import guard_mission_work
+
+        guard_mission_work(s, scope, aid)
     existing_observation = s.scalar(
         select(delivery_events.c.assignment_id).filter_by(disaster_id=scope, event_id=event_id)
     )

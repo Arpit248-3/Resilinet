@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     signing_active_key_id: UUID | None = None
     busy_ms: int = Field(500, ge=10, le=5000)
     request_seconds: float = Field(8, ge=0.1, le=60)
+    exercise_seconds: float = Field(25, ge=1, le=60)
     body_bytes: int = Field(32768, ge=1024, le=262144)
     lease_seconds: int = Field(60, ge=1, le=3600)
     max_attempts: int = Field(5, ge=1, le=20)

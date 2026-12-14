@@ -41,7 +41,7 @@ export type OpsNavItem = {
 }
 
 export const opsNavigation: OpsNavItem[] = [
-  { key: 'overview', label: 'Overview', title: 'Operations overview', icon: LayoutDashboard, group: 'command' },
+  { key: 'overview', label: 'Operations overview', title: 'Operations overview', icon: LayoutDashboard, group: 'command' },
   { key: 'incidents', label: 'Incidents', title: 'Incidents & report triage', icon: Activity, group: 'command' },
   { key: 'intelligence', label: 'Intelligence', title: 'AI intelligence breakdown', icon: BrainCircuit, group: 'command' },
   { key: 'silent-zones', label: 'Silent zones', title: 'Silent-zone investigation', icon: Radio, group: 'command' },

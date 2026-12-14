@@ -41,6 +41,8 @@ def canonical_json(payload: dict) -> bytes:
 def fingerprint(scope: str, item: SOS) -> str:
     """Hash scope, event_type, and immutable SOS fields (excluding retry/batch/server metadata)."""
     payload = item.model_dump()
+    if payload.get("zone_id") is None:
+        payload.pop("zone_id", None)
     payload["disaster_id"] = scope
     payload["event_type"] = "correction" if item.corrects_event_id else "sos"
     return hashlib.sha256(canonical_json(payload)).hexdigest()

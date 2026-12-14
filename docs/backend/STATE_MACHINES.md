@@ -1,5 +1,13 @@
 # State machines
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
+Accepting or taking custody acquires the disaster and responder lock before stock movement. A hold retains it. Decline before pickup preserves the reservation and history. Reassignment during transit preserves custody for reconciliation. Mission, assignment, incident and receipt states progress separately. The migration backfills accepted locks and refuses conflicting legacy owners. Inspect each conflict before migration. Restore a verified backup to a separate directory if necessary.
+
+A sharing epoch and sequence fence delayed fixes. The coordinator receives historical freshness even after a restart. A worker heartbeat is independent of queue depth. The isolated exercise stores only scoped run state and command history in the live database. Reset never removes operational rows.
+
 ## Integration rules
 
 - The connected citizen flow persists the submission and capability before sending. A short IndexedDB transaction claims the batch. Matching operation, batch, index, event and receipt time are required for acknowledgment. Invalid and conflicting events require review. Transient failures leave pending retries. Legacy exercise stores are separate.
@@ -183,3 +191,28 @@ Signing Key Lifecycle:
 Only an explicit confirmation can promote an offline observation. A rejected review cannot be promoted. For assignments with custody records, partial fulfillment and resolution count only current validated quantities tied to independently verified owner events. Distinct partial deliveries can add together. Legacy reports without custody retain the conservative maximum per task and resource.
 
 Corrected or reversed events cannot support new transitions. The checker flags any existing partial or resolved state relying on obsolete evidence. A coordinator must reassess or reopen the incident. The next transition removes stale references and preserves earlier history. A replacement starts in `needs_review`. See the [review procedure](RECONCILIATION.md).
+
+## Responder mission lifecycle & location-sharing state machines (0009, `backend/responders.py`)
+
+```
+Responder Mission Status (`assignment_mission_states`, separate from custody):
+  assigned ──(POST /acknowledge)──► acknowledged ──(POST /mission-status: en_route + route safety gate)──► en_route ──(POST /mission-status: arrived)──► arrived
+     │                                   │                                                                     │                                            │
+     └────(cancel / fail / return)───────┴─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────┴──► cancelled
+     └────(coordinator reassign)─────────── resets active non-terminal state back to assigned for new owner_user_id
+     └────(fully_delivered custody)──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────► completed
+     └────(reconciliation_required custody)──────────────────────────────────────────────────────────────────────────────────────────────────────────────────► reconciliation_required
+
+Foreground Location Sharing (`responder_profiles`):
+  unavailable ──(POST /location-sharing/start)──► active ──(POST /location-sharing/stop)──► stopped
+                                                     ▲                                         │
+                                                     └───────(POST /location-sharing/start)────┘
+
+Position Freshness (`classify_position_status` against min(observed_at, received_at)):
+  - No coordinates & stopped ──► sharing_stopped
+  - No coordinates otherwise ──► unavailable
+  - Coordinates & stopped    ──► sharing_stopped
+  - Active & age <= 120s     ──► fresh
+  - Active & 120s < age <= 300s ──► stale
+  - Active & age > 300s      ──► last_known
+```

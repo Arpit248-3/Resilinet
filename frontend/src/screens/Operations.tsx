@@ -11,6 +11,7 @@ import { SilentZoneWorkspace } from '@/components/ops/SilentZoneWorkspace'
 import { LogisticsWorkspace } from '@/components/ops/LogisticsWorkspace'
 import { MissionWorkspace } from '@/components/ops/MissionWorkspace'
 import { VerificationWorkspace } from '@/components/ops/VerificationWorkspace'
+import { ExerciseDrill } from '@/components/ops/ExerciseDrill'
 import {
   cmd,
   detail,
@@ -470,6 +471,9 @@ function Desk({
             unassignedCount={unassignedCount}
             onNavigate={onNavigate}
           />
+          {exerciseMode && coordinator && (section === 'operations' || section === 'overview') && (
+            <ExerciseDrill session={session} online={online} />
+          )}
 
           {(section === 'overview' || section === 'operations') && (
             <div className="ops-cockpit">
@@ -534,6 +538,9 @@ function Desk({
                   intelByIncident={intelByIncident}
                   openIntel={openIntel}
                   onInspectIncident={inspectIncident}
+                  onIntelUpdated={(incidentId, detailData) =>
+                    setIntelByIncident((prev) => ({ ...prev, [incidentId]: detailData }))
+                  }
                   onRun={run}
                   requestApi={get}
                   onRefresh={() => refresh()}
@@ -553,6 +560,9 @@ function Desk({
               intelByIncident={intelByIncident}
               openIntel={openIntel}
               onInspectIncident={inspectIncident}
+              onIntelUpdated={(incidentId, detailData) =>
+                setIntelByIncident((prev) => ({ ...prev, [incidentId]: detailData }))
+              }
               onRun={run}
               requestApi={get}
               onRefresh={() => refresh()}
@@ -569,6 +579,9 @@ function Desk({
               intelByIncident={intelByIncident}
               openIntel={openIntel}
               onInspectIncident={inspectIncident}
+              onIntelUpdated={(incidentId, detailData) =>
+                setIntelByIncident((prev) => ({ ...prev, [incidentId]: detailData }))
+              }
               onRun={run}
               requestApi={get}
               onRefresh={() => refresh()}

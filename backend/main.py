@@ -1,3 +1,4 @@
+from datetime import timedelta
 from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
@@ -6,6 +7,7 @@ from fastapi import FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
@@ -17,7 +19,9 @@ from backend import (
     hazards_routes,
     incidents,
     inventory_routes,
+    live_routes,
     reconciliation,
+    responder_routes,
     service,
     synchronization,
 )
@@ -25,12 +29,25 @@ from backend.config import Settings
 from backend.engine_adapter import BoundedEngineRunner
 from backend.errors import Problem, error
 from backend.http import Limits
-from backend.integrations import Probes, component
-from backend.persistence.db import database, ready
+from backend.integrations import Probes, arpit_probes, component
+from backend.persistence.db import database, now, ready, stamp
+from backend.persistence.v1 import disasters, jobs
+from backend.persistence.v8 import signing_key_metadata
+from backend.persistence.v10 import worker_heartbeats
 from backend.router import errors, router
-from backend.schemas import SOS, Ack, GroupChange, GroupResult, Health, PrivateStatus
+from backend.schemas import (
+    SOS,
+    Ack,
+    DependencyHealth,
+    GroupChange,
+    GroupResult,
+    Health,
+    PrivateStatus,
+    ReportDetailView,
+)
 from backend.security import OptionalIdentity, Required, digest
 from backend.throttle import Limiter
+from backend.trust_ops import resolve_active_signing_key
 
 
 class PrototypeHealth(BaseModel, extra="forbid"):
@@ -75,6 +92,8 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     api.include_router(inventory_routes.router)
     api.include_router(hazards_routes.router)
     api.include_router(delivery_routes.router)
+    api.include_router(responder_routes.router)
+    api.include_router(live_routes.router)
     api.state.engine_runner = BoundedEngineRunner(settings.engine_concurrency)
     api.state.sync_slots = BoundedSemaphore(settings.sync_concurrency)
     api.state.settings = settings
@@ -106,17 +125,43 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     async def live() -> dict[str, Literal["alive"]]:
         return {"status": "alive"}
 
+    def signing_status(session, *, require_all_scopes=False):
+        if component(probes.signing) != "ready":
+            return "degraded"
+        if not probes.check_registered_keys:
+            return "ready"
+        # Bound key reads. Never declare all scopes healthy after sampling only a subset.
+        try:
+            active = select(disasters.c.disaster_id).filter_by(status="active")
+            if not require_all_scopes:
+                # The original health contract measures the configured signing subsystem.
+                active = active.where(
+                    disasters.c.disaster_id.in_(select(signing_key_metadata.c.disaster_id))
+                )
+            scopes = session.scalars(active.limit(9)).all()
+            if not scopes or len(scopes) > 8:
+                return "degraded"
+            for scope in scopes:
+                resolve_active_signing_key(session, settings, scope)
+        except Exception:
+            return "degraded"
+        return "ready"
+
     @api.get("/api/health", responses={503: {"model": Health}})
     @api.get("/api/health/ready", responses={503: {"model": Health}})
     def health(response: Response) -> Health:
+        signing = "degraded"
         try:
             with Session(engine) as session:
                 db = ready(session)
+                if db == "ready":
+                    session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                    session.rollback()
+                    signing = signing_status(session)
         except SQLAlchemyError:
             db = "unavailable"
-        optional = {
-            key: component(getattr(probes, key)) for key in ("intelligence", "routing", "signing")
-        }
+        optional = {key: component(getattr(probes, key)) for key in ("intelligence", "routing")}
+        optional["signing"] = signing
         available = db == "ready"
         if not available:
             response.status_code = 503
@@ -130,6 +175,83 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
             ),
             ready=available,
             database=db,
+            **optional,
+        )
+
+    @api.get("/api/health/dependencies", responses={503: {"model": DependencyHealth}})
+    def dependencies_health(response: Response) -> DependencyHealth:
+        signing = "degraded"
+        active = set()
+        db_state = "unavailable"
+        writable = False
+        migration_match = False
+        queue_state: Literal["idle", "active", "backlogged", "unavailable"] = "unavailable"
+        try:
+            with Session(engine) as session:
+                db_state = ready(session)
+                migration_match = db_state == "ready"
+                if migration_match:
+                    signing = signing_status(session, require_all_scopes=True)
+                    instant = now()
+                    active = set(
+                        session.scalars(
+                            select(worker_heartbeats.c.kind).where(
+                                worker_heartbeats.c.seen_at.between(
+                                    stamp(instant - timedelta(seconds=45)), stamp(instant)
+                                )
+                            )
+                        )
+                    )
+                    pending_cnt = (
+                        session.scalar(
+                            select(func.count()).select_from(
+                                select(jobs.c.job_id)
+                                .where(
+                                    jobs.c.status.in_(
+                                        ["pending", "processing", "retryable_failure"]
+                                    )
+                                )
+                                .limit(101)
+                                .subquery()
+                            )
+                        )
+                        or 0
+                    )
+                    queue_state = (
+                        "backlogged"
+                        if pending_cnt > 100
+                        else ("active" if pending_cnt > 0 else "idle")
+                    )
+            with engine.connect() as conn:
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                conn.exec_driver_sql("ROLLBACK")
+                writable = True
+        except SQLAlchemyError:
+            writable = False
+
+        optional = {
+            key: component(getattr(probes, key))
+            for key in ("intelligence", "decision_engine", "routing", "simulation")
+        }
+        optional["signing"] = signing
+        optional["worker"] = "ready" if "analysis" in active else "degraded"
+        optional["receipt_worker"] = "ready" if "receipt" in active else "degraded"
+        core_ready = db_state == "ready" and writable and migration_match
+        if not core_ready:
+            response.status_code = 503
+        return DependencyHealth(
+            status=(
+                "unavailable"
+                if not core_ready
+                else "degraded"
+                if "degraded" in optional.values()
+                else "ready"
+            ),
+            ready=core_ready,
+            database=db_state,
+            database_writable=writable,
+            migration_head_match=migration_match,
+            worker_queue=queue_state,
             **optional,
         )
 
@@ -171,6 +293,19 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         if ack.status == "duplicate":
             response.status_code = 200
         return ack
+
+    @api.get(
+        "/api/disasters/{disaster_id}/reports/{event_id}",
+        response_model_exclude_none=True,
+        responses=errors,
+    )
+    @api.get(
+        "/api/reports/{event_id}",
+        response_model_exclude_none=True,
+        responses=errors,
+    )
+    def report_detail(disaster_id: UUID, event_id: UUID, identity: Required) -> ReportDetailView:
+        return service.get_report_detail(engine, str(disaster_id), str(event_id), identity)
 
     @api.get(
         "/api/disasters/{disaster_id}/reports/{event_id}/status",
@@ -220,4 +355,4 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     return api
 
 
-app = create_app()
+app = create_app(probes=arpit_probes())
