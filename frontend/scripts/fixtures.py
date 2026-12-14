@@ -9,18 +9,20 @@ from uuid import UUID
 import yaml
 from jsonschema import Draft202012Validator
 
-FRONTEND = Path(__file__).resolve().parents[1]
-ROOT = FRONTEND.parent
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from decision_engine.experiments import _PROFILES, prepare
+from sim_fixtures import build_evidence_bundle, build_simulation_bundle
+
 from decision_engine.allocation import plan_allocations
+from decision_engine.experiments import _PROFILES, prepare
 from decision_engine.priority import PriorityCase, PriorityContext, assess_priority
 from decision_engine.silent_zones import ZoneObservation, assess_zone
 from decision_engine.simulation import FloodSimulation
 from intelligence import fuse_evidence, review_sos
 from intelligence.interfaces import EvidenceSignal, SosInput
-from sim_fixtures import build_evidence_bundle, build_simulation_bundle
+
+FRONTEND = Path(__file__).resolve().parents[1]
+ROOT = FRONTEND.parent
 
 
 def serialize(value):

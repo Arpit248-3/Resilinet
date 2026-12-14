@@ -6,7 +6,12 @@ import pytest
 
 from decision_engine.interfaces import Road, RouteRequest
 from decision_engine.routing import (
-    NodeLocation, RoadInfo, RouteOptions, UnknownEndpoint, calculate_route, plan_route,
+    NodeLocation,
+    RoadInfo,
+    RouteOptions,
+    UnknownEndpoint,
+    calculate_route,
+    plan_route,
 )
 
 NOW = datetime(2026, 12, 14, 10, tzinfo=UTC)

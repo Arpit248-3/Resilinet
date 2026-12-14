@@ -1,5 +1,26 @@
 # ResiliNet
 
+FastAPI accepts a guest or authenticated SOS and commits its processing job in the same SQLite transaction. A private capability protects guest status. Signed sessions and current disaster permissions govern operational reads, report grouping, stock receipts, allocation approval and offline evidence review. Intake stays available when optional intelligence, routing and signing dependencies are absent.
+
+Start with the [local setup and recovery runbook](docs/backend/HANDOFF.md). Use a local unsynced database outside this checkout. Migrations and demo seeding are explicit. Use the connected build and explicit synthetic seed for the React desk, intelligence worker, routing and receipt signing. The default frontend build runs Arpit’s fixture exercise.
+
+## Verification
+
+See the [full verification report](docs/backend/FINAL_VERIFICATION.md) and [consistency runbook](docs/backend/RECONCILIATION.md) for browser tests, load results, recovery and limitations.
+
+With uv and the pinned Python runtime, run `uv sync --locked` and `uv run --locked pytest -q`. Tests create separate file databases. The live test binds a temporary loopback port.
+
+- [What is implemented](docs/backend/IMPLEMENTATION_STATUS.md)
+- [Permissions, privacy and credential handling](docs/backend/SECURITY.md)
+- [Operational API and engine contracts](docs/backend/INTEGRATION_CONTRACTS.md)
+- [Failure tracking](docs/backend/FAILURE_MODE_MATRIX.md) and [test results](docs/backend/TEST_MATRIX.md)
+- [Database invariants](docs/backend/DATABASE_INVARIANTS.md) and [state machines](docs/backend/STATE_MACHINES.md)
+- [Implementation sequence](docs/backend/IMPLEMENTATION_PLAN.md)
+
+## Historical prototype setup (superseded by docs/backend/HANDOFF.md)
+
+# ResiliNet
+
 Offline-first flood response prototype. The shared foundation defines the API, storage
 and decision-support interfaces for parallel development. Use synthetic data only.
 
@@ -17,7 +38,7 @@ changing [shared contracts](docs/ARCHITECTURE.md#parallel-work).
 | [Flood exercise](datasets/README.md) | Scenario IDs, synthetic inputs and expected observations |
 | [Integration readiness report](evidence/integration-readiness.md) | Final checks, fixes and limits of verification |
 
-Only `GET /api/v1/health` is implemented in [FastAPI](backend/main.py). The app's
+Only `GET /api/v1/health` from the original prototype namespace is implemented in [FastAPI](backend/main.py). The app's
 `/docs` reflects running code. Import the design YAML into an API client to work
 on the remaining operations. Authentication, persistence, offline sync, production
 algorithms and the UI are still implementation work.

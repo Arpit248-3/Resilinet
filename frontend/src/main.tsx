@@ -11,6 +11,8 @@ import { useCitizenSync } from './useCitizenSync'
 import { Citizen } from './screens/Citizen'
 import { navigation } from './navigation'
 
+import {disaster,exerciseMode} from './api/operational'
+const Operations=lazy(()=>import('./screens/Operations'))
 const Console = lazy(() => import('./Console'))
 
 // Keep navigation and the local form reachable if a lazy chunk cannot load.
@@ -45,6 +47,7 @@ function App() {
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null)
   const [screen, focus] = hash.slice(1).split('/')
   const field = screen === 'citizen'
+  const ops=!!disaster&&(!screen||screen==='operations')
   const shell=useShell()
   const sync=useCitizenSync(online)
   const current = navigation.find((n) => n.key === screen) ?? navigation[0]
@@ -74,7 +77,7 @@ function App() {
     }
   }, [])
   useEffect(() => {
-    document.title = 'ResiliNet · ' + (field ? 'Citizen SOS' : current.label)
+    document.title = 'ResiliNet · ' + (field ? 'Citizen SOS' : ops?'Operations':current.label)
     document.getElementById('main')?.focus({ preventScroll: true })
   }, [field, current, focus])
   const links = (
@@ -112,26 +115,26 @@ function App() {
               <Menu />
             </Button>
           )}
-          <a className="brand" href="#command">
+          <a className="brand" href={disaster?'#operations':'#command'}>
             <img alt="" src="/mark.svg" />
             Resili<span>Net</span>
           </a>
           {field ? (
-            <a href="#command" className="back">
+            <a href={disaster?'#operations':'#command'} className="back">
               <ArrowLeft />
               Command center
             </a>
           ) : (
             <>
-              {links}
+              {disaster?<nav aria-label="Workspace"><a href="#operations">Operations</a><a href="#simulation">Simulation</a></nav>:links}
               <div className="top-right">
                 <a className="field-link" href="#citizen">
                     <Smartphone />
                     Citizen SOS
                   </a>
-                <span className="role" aria-label="Coordinator view" title="Coordinator view">
+                {!disaster&&<span className="role" aria-label="Coordinator view" title="Coordinator view">
                   CO
-                </span>
+                </span>}
               </div>
             </>
           )}
@@ -145,7 +148,7 @@ function App() {
       )}
       {menu && (
         <Sheet title="Workspace" close={() => setMenu(false)}>
-          {links}
+          {disaster?<nav><a href="#operations">Operations</a><a href="#simulation">Simulation</a><a href="#citizen">Citizen SOS</a></nav>:links}
         </Sheet>
       )}
       <main id="main" tabIndex={-1}>
@@ -162,7 +165,7 @@ function App() {
             }}
           />
         ) : (
-          <ScreenBoundary screen={current.key}>
+          <ScreenBoundary screen={ops?'operations':current.key}>
             <Suspense
               fallback={
                 <div role="status" aria-label="Loading workspace" className="workspace stack">
@@ -173,14 +176,14 @@ function App() {
                 </div>
               }
             >
-              <Console screen={current} focus={focus} />
+              {ops?<Operations online={online}/>:<Console screen={current} focus={focus} />}
             </Suspense>
           </ScreenBoundary>
         )}
       </main>
       <footer>
         <FlaskConical />
-        {demo ? 'Synthetic flood exercise · Local test server' : field?'Citizen API · Flood exercise':'Snapshot API · Read only'}
+        {disaster&&(field||ops)?(exerciseMode?'Synthetic drill · Persisted exercise records':'Operation · Server records'):demo ? 'Synthetic flood exercise · Local test server' : field?'Citizen API · Flood exercise':'Snapshot API · Read only'}
       </footer>
     </>
   )

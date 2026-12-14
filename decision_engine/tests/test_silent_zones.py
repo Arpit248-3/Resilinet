@@ -9,7 +9,11 @@ from uuid import UUID
 import pytest
 
 from decision_engine import (
-    Phase2Engine, ReportingReference, ZoneObservation, assess_zone, review_zones,
+    Phase2Engine,
+    ReportingReference,
+    ZoneObservation,
+    assess_zone,
+    review_zones,
 )
 from decision_engine.interfaces import SilentZone, SilentZoneDetector, VillageSnapshot
 

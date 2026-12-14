@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { guest,disaster } from './api/operational'
 import { apiBase, demo } from './api/client'
 import { id } from './api/contracts'
 import { exercise, loopback, sameScope, signIn, type Scope, type Session } from './api/sync'
@@ -6,6 +7,7 @@ import { dueAt, synchronize, useQueue, type Attempt } from './outbox'
 
 const key='resilinet-field:'+apiBase
 function remembered():Scope|null {
+  if(disaster)return guest
   if(demo)return exercise
   try {
     const {actor_id,incident_id}=JSON.parse(localStorage.getItem(key)??'null')
@@ -16,7 +18,7 @@ function remembered():Scope|null {
 
 export function useCitizenSync(online:boolean){
   const [scope,setScope]=useState<Scope|null>(remembered)
-  const [session,setSession]=useState<Session|null>(demo?exercise:null)
+  const [session,setSession]=useState<Session|null>(disaster?guest:demo?exercise:null)
   const [last,setLast]=useState<Attempt|'storage'>('idle')
   const [running,setRunning]=useState(false)
   const [wake,setWake]=useState(0)
@@ -25,7 +27,7 @@ export function useCitizenSync(online:boolean){
   const inFlight=useRef(false)
   const renewRef=useRef(false)
   const queue=useQueue(!!scope,scope??exercise)
-  const enabled=!demo||loopback(location.hostname)
+  const enabled=disaster?window.isSecureContext:!demo||loopback(location.hostname)
   const due=queue.items?.reduce((earliest,row)=>Math.min(earliest,dueAt(row)),Infinity)??Infinity
   const sending=queue.items?.some(r=>r.state==='sending')??false
 
@@ -71,7 +73,7 @@ export function useCitizenSync(online:boolean){
   },[attempt,scope,enabled,online,session,running,due,wake,revision,last,sending])
 
   useEffect(()=>{
-    if(!session||demo)return
+    if(!session||disaster||demo)return
     const timer=setTimeout(()=>{setSession(null);setLast('auth')},
       Math.max(0,Math.min(2147483647,session.expires-Date.now())))
     return ()=>clearTimeout(timer)

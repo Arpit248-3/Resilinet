@@ -13,6 +13,7 @@ import {
   Utensils,
 } from 'lucide-react'
 import { directory, enqueue, type DeviceGps } from '@/outbox'
+import { disaster,exerciseMode } from '@/api/operational'
 import { demo } from '@/api/client'
 import type { CitizenSync } from '@/useCitizenSync'
 import {Account, Connection, Requests, label} from '@/components/SyncPanel'
@@ -42,7 +43,7 @@ export function Citizen({
   const [population, setPopulation] = useState('')
   const [village, select] = useState('')
   const [gps, setGps] = useState<DeviceGps | null>(null)
-  const [includeGpsText, setIncludeGpsText] = useState(true)
+  const [includeGpsText, setIncludeGpsText] = useState(!disaster)
   const [gpsBusy, setGpsBusy] = useState(false)
   const [gpsNote, setGpsNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,7 +52,7 @@ export function Citizen({
   const queue = sync.queue
   const recent = queue.items?.find(r=>r.event_id===saved)
   const gpsLine =
-    gps && includeGpsText
+    gps && includeGpsText && !disaster
       ? `GPS: ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} (±${Math.round(gps.accuracy_m)}m @ ${gps.captured_at}).`
       : ''
   const text = [
@@ -110,12 +111,13 @@ export function Citizen({
     setError('')
     setBusy(true)
     try {
-      const id = await enqueue(text, village, sync.scope, gps)
+      const id = await enqueue(text, village, sync.scope, disaster&&!includeGpsText?null:gps)
       choose([])
       write('')
       setPopulation('')
       select('')
       setGps(null)
+      setIncludeGpsText(!disaster)
       setGpsNote('')
       setSaved(id)
     } catch {
@@ -137,14 +139,14 @@ export function Citizen({
               Install app
             </Button>
           )}
-          <span className="source">{demo?'Test server':'Flood exercise'}</span>
+          <span className="source">{disaster?(exerciseMode?'Synthetic drill':'Guest SOS'):demo?'Test server':'Flood exercise'}</span>
         </div>
       </div>
       <p className="notice amber">
-        {demo?'Fictional reports only. This exercise syncs with a local test server.':'Exercise only. Online reports sync with the configured server.'} Saving on this device does not contact emergency services or use device-to-device mesh radio.
+        {disaster?(exerciseMode?'Synthetic drill. Use fictional reports only.':'Guest reports sync with the operation when online.'):demo?'Fictional reports only. This exercise syncs with a local test server.':'Exercise only. Online reports sync with the configured server.'} Saving on this device does not contact emergency services or use device-to-device mesh radio.
       </p>
       <Connection sync={sync} shell={shell}/>
-      {!demo&&<Account sync={sync}/>}
+      {!disaster&&!demo&&<Account sync={sync}/>}
       {sync.scope && <>
       <button className="between queue-link" onClick={showQueue}>
         <span>
@@ -261,7 +263,7 @@ export function Citizen({
                     checked={includeGpsText}
                     onChange={(e) => setIncludeGpsText(e.target.checked)}
                   />
-                  Include rounded GPS coordinates in report text
+                  {disaster?'Send this precise GPS fix with the report':'Include rounded GPS coordinates in report text'}
                 </label>
               </div>
             ) : (
