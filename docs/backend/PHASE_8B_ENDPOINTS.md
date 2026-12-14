@@ -10,6 +10,7 @@
 
 ### Privacy & Trust Boundaries
 
+- **Available to Arpit on feat/backend-final.** For current assessments read `GET /api/dashboard?disaster_id={uuid}` with a coordinator bearer token. Paginate with limit and offset. Preserve null flags until assessment is available. Preview categories and review phrases come from fixed vocabularies. Only configured civic labels in `backend/privacy.py` may appear as landmarks. Unrecognized labels stay private. Display device location and described site separately. GPS accuracy conveys measurement uncertainty only.
 - **Dashboard report preview (`GET /api/dashboard?disaster_id={disaster_id}` -> `reports[]`)**:
   - Requires active `"coordinator"` role scoped to `disaster_id` (`401` unauthenticated, `403` citizen/volunteer/other-disaster).
   - Uses an explicit allowlist projection (`backend/dashboard.py::Report` + `backend/privacy.py::build_report_preview`).
@@ -65,7 +66,7 @@
   "emergency_review": true,
   "review_reasons": [
     "High urgency cue requires human verification",
-    "Device location and reported site unverified; confirm incident location independently"
+    "Device location and reported site unverified. Verify the site."
   ],
   "zone_id": "9f6b8e0d-3a6a-4f3c-9d9c-000000000101",
   "zone_name": "Willow Bend",

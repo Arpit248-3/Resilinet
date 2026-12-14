@@ -109,7 +109,9 @@ def _seed_env(engine, settings):
 def test_structured_location_edge_cases_and_trust_separation():
     cur = now()
     # 1. Missing / legacy location remains None -> location_status == unknown, never (0, 0).
-    loc_none, reasons_none = build_structured_location(if_mod, None, report_captured_at=cur, as_of=cur)
+    loc_none, reasons_none = build_structured_location(
+        if_mod, None, report_captured_at=cur, as_of=cur
+    )
     assert loc_none is None
     assert reasons_none == ()
 
@@ -162,8 +164,18 @@ def test_structured_location_edge_cases_and_trust_separation():
 
 
 def test_structured_location_flows_through_worker_and_preserves_verification_boundary(
-    engine, settings
+    engine, settings, monkeypatch
 ):
+    from intelligence import sos
+
+    captured = {}
+    extract = sos.extract_sos
+
+    def observe(item):
+        captured[item.text] = item.structured_location
+        return extract(item)
+
+    monkeypatch.setattr(sos, "extract_sos", observe)
     env = _seed_env(engine, settings)
     c = env["client"]
     cur = now()
@@ -228,6 +240,16 @@ def test_structured_location_flows_through_worker_and_preserves_verification_bou
         assert process_one(engine, settings, "w-m1", adapter)
     assert not process_one(engine, settings, "w-m1", adapter)
 
+    assert captured[batch[2]["text"]] == if_mod.StructuredLocation(
+        coordinates=(12.915, 77.511),
+        has_coordinates=True,
+        source="gps",
+        accuracy_m=15.0,
+        landmark="Willow Bend",
+        captured_at=cur,
+        verified=False,
+    )
+    assert not getattr(captured[batch[3]["text"]], "coordinates_present", False)
     by_event = {r.event_id: json.loads(r.output_json) for r in rows(engine, v5.report_intelligence)}
     assert by_event[ev_gps]["location_status"] == "device_gps_only"
     assert by_event[ev_gps]["device_location_present"] is True
@@ -287,23 +309,26 @@ def test_structured_location_flows_through_worker_and_preserves_verification_bou
         == 200
     )
     ev_distant = _uid()
-    assert sync(
-        c,
-        {
-            "schema_version": 1,
-            "event_id": ev_distant,
-            "text": "I am at relief camp, family trapped near distant canal.",
-            "captured_at": stamp(now()),
-            "location": {
-                "latitude": 12.96,
-                "longitude": 77.59,
-                "accuracy_m": 8.0,
-                "source": "gps",
-                "landmark": "Relief Camp South",
+    assert (
+        sync(
+            c,
+            {
+                "schema_version": 1,
+                "event_id": ev_distant,
+                "text": "I am at relief camp, family trapped near distant canal.",
+                "captured_at": stamp(now()),
+                "location": {
+                    "latitude": 12.96,
+                    "longitude": 77.59,
+                    "accuracy_m": 8.0,
+                    "source": "gps",
+                    "landmark": "Relief Camp South",
+                },
             },
-        },
-        headers=env["cit_h"],
-    )[0]["status"] == "accepted"
+            headers=env["cit_h"],
+        )[0]["status"]
+        == "accepted"
+    )
     assert (
         c.put(
             group_path({"disaster_id": SCOPE, "event_id": ev_distant}),
@@ -329,7 +354,12 @@ def test_structured_location_flows_through_worker_and_preserves_verification_bou
         json={
             "schema_version": 1,
             "text": "Drinking water exhausted.",
-            "location": {"latitude": 12.91, "longitude": 77.52, "accuracy_m": 10.0, "source": "gps"},
+            "location": {
+                "latitude": 12.91,
+                "longitude": 77.52,
+                "accuracy_m": 10.0,
+                "source": "gps",
+            },
         },
         headers=env["coord_h"],
     )
@@ -516,7 +546,9 @@ def test_coordinator_report_preview_privacy_states_and_authorization(engine, set
         ).status_code
         == 200
     )
-    dash_after = c.get("/api/dashboard", params={"disaster_id": SCOPE}, headers=env["coord_h"]).json()
+    dash_after = c.get(
+        "/api/dashboard", params={"disaster_id": SCOPE}, headers=env["coord_h"]
+    ).json()
     relinked_row = {r["event_id"]: r for r in dash_after["reports"]}[ev_done]
     assert relinked_row["assessment_status"] == "pending"
     assert relinked_row["summary"] is None
@@ -532,3 +564,27 @@ def test_coordinator_report_preview_privacy_states_and_authorization(engine, set
     # Citizen detail view omits internal coordinator review arrays.
     cit_detail = c.get(f"{BASE}/reports/{ev_private_addr}", headers=env["cit_h"]).json()
     assert cit_detail.get("review_reasons") is None
+
+
+def test_untrusted_preview_strings_and_malformed_metadata():
+    from backend.privacy import build_report_preview
+
+    def preview(**data):
+        return build_report_preview(
+            processing_status="completed",
+            active_output_json=json.dumps(data),
+            emergency_review_col=None,
+            requires_review_col=None,
+            landmark="Patient diagnosis: private information",
+            has_coords=True,
+        )
+
+    row = preview(
+        needs=["water"],
+        categories=["flood", "private diagnosis", "9876543210"],
+        review_reasons=["My address is Pine Boulevard", {"nested": "private"}],
+    )
+    assert row["landmark"] is None
+    assert row["categories"] == ["flood"]
+    assert "private" not in json.dumps(row) and "Pine" not in json.dumps(row)
+    assert preview(categories=42, location_status={})["assessment_status"] == "failed"

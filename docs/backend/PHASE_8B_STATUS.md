@@ -5,6 +5,10 @@
 
 ---
 
+## Verified continuation
+
+M1 and M2 were published in 488a441 and rechecked against the working integration. The [preview specification](PHASE_8B_ENDPOINTS.md) is available. A real extractor observation verifies every structured field after offline sync. Preview hardening in `backend/privacy.py` and `tests/test_phase8b_location_preview.py` now withholds unknown free text and malformed nested metadata. Four preview tests passed. Combined with intelligence, geographic, live and Uvicorn tests the working tree passed 20, failed 0, skipped 0. The 129-path loopback check depends on the pending operations routes. No frontend blocker for M1 or M2.
+
 ## Milestone Progress Tracker
 
 | Milestone | Scope | Status | Verified Checks & Key Evidence |

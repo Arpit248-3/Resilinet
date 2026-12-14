@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from backend.engine_adapter import ALLOWED_NEEDS
@@ -16,63 +15,49 @@ ALLOWED_LOCATION_STATUSES = {
     "reported_and_device_location",
 }
 
-_BEARER_OR_HEX_RE = re.compile(r"\b(?:Bearer\s+\S+|[0-9a-fA-F]{32,})\b", re.I)
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_COORD_PAIR_RE = re.compile(
-    r"-?(?:90(?:\.0+)?|[1-8]?\d\.\d{3,})\s*°?\s*[NSns]?\s*[,;/]\s*-?(?:180(?:\.0+)?|1[0-7]\d\.\d{3,}|[1-9]?\d\.\d{3,})\s*°?\s*[EWew]?"
-)
-_COORD_SINGLE_RE = re.compile(r"(?<![\w.])[-+]?(?:1[0-7]\d|[1-9]?\d)\.\d{3,}(?![\w.])")
-_PHONE_RE = re.compile(
-    r"(?<!\w)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)[\s.-]?|\d{3,5}[\s.-])\d{3,5}(?:[\s.-]?\d{2,5})+(?!\w)|(?<!\w)\d{8,15}(?!\w)"
-)
-_CLINICAL_PII_RE = re.compile(
-    r"\b(?:patient\s+name|dob|date\s+of\s+birth|ssn|aadhaar|pan|passport|diagnosis)\s*[:=-]?\s*[^.;]*",
-    re.I,
-)
-_RESIDENCE_LANDMARK_RE = re.compile(
-    r"\b(?:house|home|flat|apt|apartment|bungalow|villa|residence|cottage|door|plot|room|floor|quarter|chawl|tenement|h\.?\s*no\.?|d\.?\s*no\.?)\b"
-    r"|\b(?:c/o|care of)\b"
-    r"|'s\s+(?:house|home|flat|residence|place|room|apartment)\b"
-    r"|^\s*#?\d+(?!(?:st|nd|rd|th)\b)[a-zA-Z]?(?:[/-]\d+[a-zA-Z]?)?(?:,|\s+(?:[A-Z][a-z]+|main|cross|lane|street|road|ave|avenue))\b",
-    re.I,
-)
-_SAFE_CATEGORY_RE = re.compile(r"^[a-z0-9_ -]{1,32}$")
-
-
-def sanitize_preview_text(value: str | None, *, max_length: int = 512) -> str | None:
-    """Scrub coordinates, phone numbers, emails, secrets, and clinical PII from preview text."""
-    if not isinstance(value, str):
-        return None
-    cleaned = " ".join(value.split())
-    if not cleaned:
-        return None
-    cleaned = _BEARER_OR_HEX_RE.sub("[secret redacted]", cleaned)
-    cleaned = _EMAIL_RE.sub("[email redacted]", cleaned)
-    cleaned = _COORD_PAIR_RE.sub("[coordinates redacted]", cleaned)
-    cleaned = _COORD_SINGLE_RE.sub("[coordinates redacted]", cleaned)
-    cleaned = _PHONE_RE.sub("[phone redacted]", cleaned)
-    cleaned = _CLINICAL_PII_RE.sub("[personal detail redacted]", cleaned)
-    cleaned = " ".join(cleaned.split())
-    return cleaned[:max_length] if cleaned else None
+# Never echo model explanations or untrusted free text in aggregate previews.
+_PUBLIC_LANDMARKS = {
+    name.casefold(): name
+    for name in (
+        "Willow Bend",
+        "Mill Bank",
+        "Reed Crossing",
+        "North School",
+        "Canal Bridge",
+        "Willow Bend School",
+        "Relief Camp South",
+    )
+}
+_CATEGORIES = ALLOWED_NEEDS | {
+    "earthquake",
+    "fire",
+    "flood",
+    "landslide",
+    "road_hazard",
+    "connectivity_loss",
+    "distress",
+}
+_REVIEW_SIGNALS = {
+    "Device GPS": "Device location only. Confirm the emergency site.",
+    "Device location and reported": "Device location and reported site unverified. Verify the site.",
+    "Low GPS precision": "Location accuracy needs review",
+    "High urgency": "High urgency cue requires human verification",
+    "Insufficient fresh": "Insufficient fresh independent corroboration",
+    "Conflicting": "Conflicting observations need review",
+    "Contradictory": "Contradictory observations retained",
+    "Structured landmark": "Landmark requires independent verification",
+    "Attached GPS fix": "Stale device location",
+    "Location timestamp": "Check the location timestamp",
+    "Check uncertain": "Check uncertain details",
+    "Confirm location": "Confirm location with the reporting channel",
+}
 
 
 def sanitize_landmark(value: str | None) -> str | None:
-    """Allow coarse civic landmarks while withholding private residence addresses or contacts."""
+    """Release only known civic labels. Other names require local approval."""
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(value.split())
-    if not cleaned:
-        return None
-    if (
-        _BEARER_OR_HEX_RE.search(cleaned)
-        or _EMAIL_RE.search(cleaned)
-        or _COORD_PAIR_RE.search(cleaned)
-        or _COORD_SINGLE_RE.search(cleaned)
-        or _PHONE_RE.search(cleaned)
-        or _RESIDENCE_LANDMARK_RE.search(cleaned)
-    ):
-        return None
-    return cleaned[:120]
+    return _PUBLIC_LANDMARKS.get(" ".join(value.split()).casefold())
 
 
 def build_report_preview(
@@ -87,9 +72,7 @@ def build_report_preview(
     """Derive an allowlisted, fail-honest coordinator preview from the latest active assessment."""
     safe_landmark = sanitize_landmark(landmark)
     fallback_loc = (
-        "reported"
-        if has_coords
-        else ("structured_landmark" if safe_landmark else "unavailable")
+        "reported" if has_coords else ("structured_landmark" if safe_landmark else "unavailable")
     )
 
     if processing_status == "completed" and active_output_json:
@@ -97,7 +80,14 @@ def build_report_preview(
             data = json.loads(active_output_json)
         except ValueError:
             data = None
-        if isinstance(data, dict):
+        if (
+            isinstance(data, dict)
+            and all(
+                isinstance(data.get(key, []), list)
+                for key in ("needs", "categories", "review_reasons")
+            )
+            and isinstance(data.get("location_status", ""), str)
+        ):
             needs = [
                 str(n)
                 for n in (data.get("needs") or ())
@@ -106,7 +96,7 @@ def build_report_preview(
             categories = [
                 str(c)
                 for c in (data.get("categories") or ())
-                if isinstance(c, str) and _SAFE_CATEGORY_RE.fullmatch(c)
+                if isinstance(c, str) and c in _CATEGORIES
             ]
             if "emergency_review" in data and isinstance(data["emergency_review"], bool):
                 emerg = data["emergency_review"]
@@ -124,7 +114,14 @@ def build_report_preview(
             reasons: list[str] = []
             for raw_reason in data.get("review_reasons") or ():
                 if isinstance(raw_reason, str):
-                    san = sanitize_preview_text(raw_reason, max_length=240)
+                    san = next(
+                        (
+                            label
+                            for prefix, label in _REVIEW_SIGNALS.items()
+                            if raw_reason.startswith(prefix)
+                        ),
+                        "Additional assessment review needed",
+                    )
                     if san and san not in reasons:
                         reasons.append(san)
 
@@ -137,7 +134,7 @@ def build_report_preview(
                 raw_people
                 if isinstance(raw_people, int)
                 and not isinstance(raw_people, bool)
-                and raw_people >= 0
+                and 0 <= raw_people <= 10_000_000
                 else None
             )
 
@@ -160,7 +157,7 @@ def build_report_preview(
                 parts.append("Device GPS only (incident site unconfirmed)")
             elif loc_status == "unknown":
                 parts.append("Location unconfirmed")
-            summary = sanitize_preview_text("; ".join(parts), max_length=256)
+            summary = "; ".join(parts)[:256]
 
             return {
                 "assessment_status": "available",
