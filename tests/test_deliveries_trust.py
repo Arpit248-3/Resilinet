@@ -673,7 +673,7 @@ def test_receipt_verification_tampering_attackers_pii_rotation_revocation_and_re
         # Repeated verification causes zero database side effects!
         assert [rows(engine, t) for t in TABLES] == before_snap
 
-        # Tamper quantity, assignment_id, disaster_id, unit, key_id, issuer_id, and signature!
+        # Tamper quantity, assignment_id, disaster_id, unit, key_id, issuer_id, timestamps, and signature bytes!
         base_r = signed["receipt"]
         sig = signed["signature_b64"]
         tamper_cases = [
@@ -685,6 +685,7 @@ def test_receipt_verification_tampering_attackers_pii_rotation_revocation_and_re
             {**base_r, "issuer_id": "forged-issuer"},
             {**base_r, "delivery_id": uid()},
             {**base_r, "issued_at": "2001-01-01T00:00:00Z"},
+            {**base_r, "reported_at": "2001-01-01T00:00:00Z"},
             {**base_r, "items": [{**base_r["items"][0], "resource_id": uid()}]},
         ]
         for bad_r in tamper_cases:
@@ -692,9 +693,30 @@ def test_receipt_verification_tampering_attackers_pii_rotation_revocation_and_re
                 "/api/receipts/verify",
                 json={"schema_version": 1, "receipt": bad_r, "signature_b64": sig},
             ).json()
+            expected_status = (
+                "unknown_issuer"
+                if (
+                    bad_r["key_id"] != base_r["key_id"]
+                    or bad_r["disaster_id"] != base_r["disaster_id"]
+                )
+                else "invalid_signature"
+            )
             assert bad_v["cryptographic_valid"] is False and bad_v["trusted_issuer"] is False
+            assert bad_v["trust_status"] == expected_status
             assert bad_v["physical_delivery_evidence_status"] == "unknown"
             assert bad_v["physical_delivery_confirmed"] is False
+
+        # Modifying a single byte within valid 64-byte base64url signature encoding fails cryptographic verification!
+        raw_sig = bytearray(base64.urlsafe_b64decode(sig + "=="))
+        raw_sig[0] ^= 0x01
+        bad_sig = base64.urlsafe_b64encode(bytes(raw_sig)).rstrip(b"=").decode("ascii")
+        bad_sig_res = api.post(
+            "/api/receipts/verify",
+            json={"schema_version": 1, "receipt": base_r, "signature_b64": bad_sig},
+        ).json()
+        assert bad_sig_res["cryptographic_valid"] is False
+        assert bad_sig_res["trusted_issuer"] is False
+        assert bad_sig_res["trust_status"] == "invalid_signature"
 
         # Attacker-generated Ed25519 keypair + mathematically valid signature NEVER passes trusted verification!
         attacker_priv = Ed25519PrivateKey.generate()

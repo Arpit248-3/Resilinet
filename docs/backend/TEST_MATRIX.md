@@ -4,11 +4,11 @@
 
 The [final run](FINAL_VERIFICATION.md) supersedes historical path counts and integration availability. Default pytest discovery spans `tests/`, `backend/tests/`, `decision_engine/tests/`, and `intelligence/tests/`. Verified totals across all suites on `integration/full-system`:
 
-- **Default `pytest` (`uv run --locked pytest -q --tb=short`)**: **382 passed, 0 failed, 0 skipped** (`198.34s`: `146` `tests/`, `32` `backend/tests/`, `114` `decision_engine/tests/`, `90` `intelligence/tests/`). Note: isolated `tests/test_worker.py` passed `10/10` (`14.13s`).
-- **Chromium connected acceptance & IndexedDB (`uv run --locked --group browser pytest -q --tb=short browser_tests`, connected `dist/`)**: **7 passed, 0 failed, 0 skipped** (`42.23s`: `6` `test_sync_browser.py` + `1` `test_acceptance.py` with live Uvicorn, SQLite `0008`, workers, restart, and backup/restore).
-- **Frontend build & Playwright (`frontend/` `npm.cmd test`)**: **32 passed, 0 failed, 0 skipped** (`49.8s`, including `tsc --noEmit` and `vite build`).
+- **Default `pytest` (`uv run --locked pytest -q --tb=short`)**: **382 passed, 0 failed, 0 skipped** (`188.43s`: `146` `tests/`, `32` `backend/tests/`, `114` `decision_engine/tests/`, `90` `intelligence/tests/`). Note: isolated `tests/test_worker.py` passed `10/10` (`14.13s`), and `test_two_workers` passed `40/40` sequential concurrency iterations; `test_deliveries_trust.py` passed `8/8` (`16.39s`) including explicit `reported_at` and flipped-signature-byte tampering assertions.
+- **Chromium connected acceptance & IndexedDB (`uv run --locked --group browser pytest -q --tb=short browser_tests`, connected `dist/`)**: **7 passed, 0 failed, 0 skipped** (`43.12s`: `6` `test_sync_browser.py` + `1` `test_acceptance.py` with live Uvicorn, SQLite `0008`, workers, restart, and backup/restore; refreshed `evidence/acceptance/` captures `159` HTTP requests with `0` 5xx responses).
+- **Frontend build & Playwright (`frontend/` `npm.cmd test`)**: **32 passed, 0 failed, 0 skipped** (`36.4s`, including `tsc --noEmit` and `vite build`).
 - **Combined passing total**: **421 passed, 0 failed, 0 skipped**.
-- **Loopback load & crash recovery (`uv run --locked --with psutil python -m tests.load_exercise --seconds 2`)**: **662 persisted reports, 662 completed jobs, 0 discrepancies** across 10/50/100 surges, 500-event 20-client server+worker restart, sustained traffic, and `reconciliation.check`.
+- **Loopback load & crash recovery (`uv run --locked --with psutil python -m tests.load_exercise --seconds 60`)**: **716 persisted reports, 716 completed jobs, 0 discrepancies** across `10`/`50`/`100` surges, `500`-event `20`-client server+worker restart, `60s` sustained traffic, and `reconciliation.check`.
 
 | Case | Test |
 | --- | --- |
