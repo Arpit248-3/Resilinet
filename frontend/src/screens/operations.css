@@ -72,3 +72,71 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.ops-map.leaflet-container {
+  height: clamp(270px, 28vw, 370px);
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #172736;
+  z-index: 0;
+}
+.ops-inline-check {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+.ops-inline-check input {
+  width: auto !important;
+}
+.ops-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.ops-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ops-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.ops-swatch.teal {
+  background: #14b8a6;
+}
+.ops-swatch.red {
+  background: #ef4444;
+}
+.ops-swatch.amber {
+  background: #f59e0b;
+}
+.ops-swatch.purple {
+  background: #834ae4;
+}
+.pin.slate {
+  background: #334e68;
+}
+.ops-ai-box {
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+}
+.ops-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ops-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.8rem;
+}

@@ -22,6 +22,7 @@ import {
   ScanText,
   SlidersHorizontal,
 } from 'lucide-react'
+import { disaster } from '@/api/operational'
 import { type Case, type Operations, type RouteReview, type ZoneReview, demo } from '@/api/client'
 import type { Route } from '@/api/contracts'
 import { EvidenceCenter } from '@/components/EvidenceCenter'
@@ -211,6 +212,14 @@ export default function Simulation({ ops }: { ops: Operations }) {
           </Button>
         )}
       </div>
+
+      {disaster && (
+        <p className="notice teal">
+          Isolated simulation sandbox: the 12 recorded Python-engine presets below do not touch or
+          erase live database reports. Arbitrary custom HTTP simulation via{' '}
+          <code>POST /api/simulation/run</code> remains blocked pending OpenAPI v0.2 contract approval.
+        </p>
+      )}
 
       {tab === 'guided' && (
         <GuidedDemo

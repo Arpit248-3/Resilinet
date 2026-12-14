@@ -38,13 +38,19 @@ export async function enqueue(text:string,village_id:string,scope:Scope=exercise
   if(!directory.some(v=>v.id===village_id)||!text.trim())throw Error('Invalid request')
   const event = ReportEvent.parse({event_id:crypto.randomUUID(),schema_version:1,kind:'report.created',
     observed_at:new Date().toISOString(),payload:{text,village_id,locale:'en-IN'}})
+  const landmark=directory.find(v=>v.id===village_id)?.name
+  const submissionLocation={
+    source:gps?'gps':'manual',
+    ...(gps?{latitude:gps.latitude,longitude:gps.longitude,accuracy_m:gps.accuracy_m,captured_at:gps.captured_at}:{}),
+    ...(landmark?{landmark}:{}),
+  }
   await table.add({
     event_id:event.event_id,actor_id:scope.actor_id,incident_id:scope.incident_id,event,
     queued_at:event.observed_at,state:'queued',attempts:0,committed_at:null,error_code:null,
     last_attempt_at:null,next_attempt_at:null,claim:null,receipt:null,local_only:false,single:false,
     gps,
     ...(disaster?{submission:{event_id:event.event_id,schema_version:1 as const,text,captured_at:event.observed_at,
-      capability_token:eventSecret(),location:{source:gps?'gps':'manual',...gps,landmark:directory.find(v=>v.id===village_id)?.name}}}:{}),
+      capability_token:eventSecret(),location:submissionLocation}}:{}),
   })
   return event.event_id
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { z } from 'zod'
-import { Activity, Boxes, Route, ShieldCheck, RefreshCw, Radio, Truck } from 'lucide-react'
+import { Activity, Boxes, BrainCircuit, Route, ShieldCheck, RefreshCw, Radio, Truck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { disaster, exerciseMode, request, RequestError, scopePath as base } from '@/api/operational'
 import { localDeliveries, recordDelivery, transmit } from '@/api/fieldDelivery'
+import { OperationsMap, type LiveGraphEdge, type LiveGraphNode } from '@/components/OperationsMap'
 import './operations.css'
 
 const id = z.uuid(),
@@ -89,7 +90,14 @@ const snapshot = z.object({
   ),
 })
 type Board = z.infer<typeof snapshot>
-type Session = { token: string; role: string; actor: string; expires: string; inventory: boolean }
+export type OpsSession = {
+  token: string
+  role: string
+  actor: string
+  expires: string
+  inventory: boolean
+}
+type Session = OpsSession
 type Plan = {
   plan_id: string
   version: number
@@ -111,20 +119,108 @@ type Road = {
   status: string
   distance_m: number | null
   road_ids: string[]
-  calculated_at: string
+  calculated_at: string | null
   requires_manual_review: boolean
+  reason_code?: string | null
+  freshness_status?: string
+  map_tiles_status?: string
+  offline_caveat?: string
+  warnings?: string[]
+  excluded_roads?: { road_id: string; reason: string }[]
+  alternative?: { distance_m?: number; road_ids?: string[] } | null
 }
 type Graph = {
-  nodes: { node_id: string; name: string; kind: string }[]
+  nodes: LiveGraphNode[]
+  edges: LiveGraphEdge[]
   simulation_mode: boolean
   scenario_id: string | null
 }
 type Hazard = {
   hazard_id: string
-  road_id: string
+  road_id: string | null
+  hazard_type?: string
   operational_state: string
   version: number
   stale: boolean
+  reason?: string
+}
+type ZoneAssessmentDetail = {
+  assessment_id: string
+  zone_id: string
+  zone_version: number
+  algorithm_version: string
+  classification: string
+  estimated_risk: string
+  confidence: number | null
+  freshness: string
+  outreach_candidate: boolean
+  suspected_unmet_demand: boolean
+  stale: boolean
+  recommended_action: string
+  reason_codes: string[]
+}
+type IncidentAssessmentDetail = {
+  incident_id: string
+  incident_version: number
+  evidence_revision: number
+  urgency_score: number | null
+  confidence_score: number | null
+  priority_score: number | null
+  people_estimate: number | null
+  emergency_review: boolean
+  requires_review: boolean
+  stale: boolean
+  override_stale: boolean
+  override: {
+    actor_id: string
+    reason: string
+    recorded_at: string
+    override: Record<string, unknown>
+    original_assessment?: Record<string, unknown> | null
+  } | null
+  history: {
+    job_id: string
+    status: string
+    nlp_version: string
+    evidence_version: string
+    priority_version: string
+    snapshot_fingerprint: string
+    computed_at: string
+    output: {
+      needs?: string[]
+      categories?: string[]
+      score_min?: number | null
+      score_max?: number | null
+      unknown_fields?: string[]
+      contradictions?: string[]
+      review_reasons?: string[]
+      missing_inputs?: string[]
+      reasons?: string[]
+      limitations?: string
+    }
+  }[]
+}
+type AllocSnapshot = {
+  incomplete_cases: { incident_id: string; reason: string }[]
+  inventory: {
+    name: string
+    unit: string
+    on_hand: number
+    allocatable: number
+    expired_or_unsuitable: number
+    restricted_medical: boolean
+  }[]
+  unmet_escalations: {
+    incident_id: string | null
+    zone_id?: string | null
+    sku?: string
+    unmet?: number
+    critical?: boolean
+    reachable?: boolean | null
+    recommended_action?: string
+    reasons?: string[]
+  }[]
+  unavailable_engines: string[]
 }
 type Receipt = { receipt: { items: { quantity: number }[] }; signature_b64: string }
 type Pending = Awaited<ReturnType<typeof localDeliveries>>
@@ -142,8 +238,18 @@ const detail = (e: unknown) =>
         ? e.message
         : 'Request failed'
 
-export default function Operations({ online }: { online: boolean }) {
-  const [session, set] = useState<Session>()
+export default function Operations({
+  online,
+  session: controlledSession,
+  onSessionChange,
+}: {
+  online: boolean
+  session?: OpsSession
+  onSessionChange?: (next: OpsSession | undefined) => void
+}) {
+  const [localSession, setLocalSession] = useState<Session>()
+  const session = onSessionChange ? controlledSession : localSession
+  const set = onSessionChange ?? setLocalSession
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   useEffect(() => {
@@ -281,8 +387,18 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
   const [receipt, setReceipt] = useState<Receipt>()
   const [verification, verified] = useState('')
   const [asOf, stamp] = useState('')
-  const get = <T,>(url: string, body?: object, method?: string) =>
-    request<T>(base + url, token, body, method)
+  const [zoneDetails, setZoneDetails] = useState<ZoneAssessmentDetail[]>([])
+  const [allocSnap, setAllocSnap] = useState<AllocSnapshot>()
+  const [intelByIncident, setIntelByIncident] = useState<Record<string, IncidentAssessmentDetail>>({})
+  const [openIntel, setOpenIntel] = useState<Record<string, boolean>>({})
+  const [autoPoll, setAutoPoll] = useState(true)
+  const [fromNodeId, setFromNodeId] = useState('')
+  const [toNodeId, setToNodeId] = useState('')
+  const [travelMode, setTravelMode] = useState<'car' | 'truck' | 'motorcycle' | 'walking'>('car')
+  const get = useCallback(
+    <T,>(url: string, body?: object, method?: string) => request<T>(base + url, token, body, method),
+    [token],
+  )
   async function run(fn: () => Promise<void>) {
     if (busy) return
     wait(true)
@@ -307,16 +423,33 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
     }
     stamp(new Date().toISOString())
   }
+  async function inspectIncident(incidentId: string) {
+    if (openIntel[incidentId]) {
+      setOpenIntel((prev) => ({ ...prev, [incidentId]: false }))
+      return
+    }
+    const detailData = await get<IncidentAssessmentDetail>('/incidents/' + incidentId + '/assessment')
+    setIntelByIncident((prev) => ({ ...prev, [incidentId]: detailData }))
+    setOpenIntel((prev) => ({ ...prev, [incidentId]: true }))
+  }
   async function refresh(aid = task?.assignment_id, start = offset) {
     if (coordinator) {
-      const current = snapshot.parse(
-        await request('/api/dashboard?disaster_id=' + disaster + '&offset=' + start, token),
-      )
+      const [current, roadGraph, hazardList, zoneList, snapView] = await Promise.all([
+        request<Board>('/api/dashboard?disaster_id=' + disaster + '&offset=' + start, token).then((raw) =>
+          snapshot.parse(raw),
+        ),
+        get<Graph>('/roads/graph'),
+        get<Hazard[]>('/hazards'),
+        get<ZoneAssessmentDetail[]>('/zones/assessments'),
+        get<AllocSnapshot>('/allocation-snapshot'),
+      ])
       show(current)
       page(start)
       stamp(current.as_of)
-      map(await get<Graph>('/roads/graph'))
-      flag(await get<Hazard[]>('/hazards'))
+      map(roadGraph)
+      flag(hazardList)
+      setZoneDetails(zoneList)
+      setAllocSnap(snapView)
       if (aid) await loadTask(aid)
     } else {
       const mine = await get<{ assignment_id: string }[]>('/records/assignments')
@@ -333,19 +466,41 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
   useEffect(() => {
     if (online) void run(async () => refresh())
   }, [online])
+  useEffect(() => {
+    if (!coordinator || !online || !autoPoll) return
+    const timer = setInterval(() => {
+      if (busy) return
+      void request<Board>('/api/dashboard?disaster_id=' + disaster + '&offset=' + offset, token)
+        .then((raw) => snapshot.parse(raw))
+        .then((current) => {
+          show(current)
+          stamp(current.as_of)
+        })
+        .catch(() => {})
+    }, 10000)
+    return () => clearInterval(timer)
+  }, [autoPoll, busy, coordinator, offset, online, token])
   const root = '/assignments/' + task?.assignment_id
-  const from = graph?.nodes.find((n) => ['depot', 'warehouse'].includes(n.kind))
-  const to = graph?.nodes.find((n) => n.kind === 'village')
+  const from =
+    graph?.nodes.find((n) => n.node_id === fromNodeId) ??
+    graph?.nodes.find((n) => ['depot', 'warehouse'].includes(n.kind))
+  const to =
+    graph?.nodes.find((n) => n.node_id === toNodeId) ?? graph?.nodes.find((n) => n.kind === 'village')
   async function calculate() {
     if (!task || !from || !to) return
-    if (!route)
+    const targetChanged =
+      !route ||
+      from.node_id !== graph?.nodes.find((n) => ['depot', 'warehouse'].includes(n.kind))?.node_id ||
+      to.node_id !== graph?.nodes.find((n) => n.kind === 'village')?.node_id ||
+      travelMode !== 'car'
+    if (targetChanged)
       await get(
         root + '/route-target',
         {
           ...cmd(task.version),
           from_node_id: from.node_id,
           to_node_id: to.node_id,
-          transport_mode: 'car',
+          transport_mode: travelMode,
         },
         'PUT',
       )
@@ -407,10 +562,22 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
           {online ? 'Last retrieved' : 'Offline · Last known only. Stock and routes may have changed'} ·{' '}
           {data?.as_of || asOf || 'Awaiting data'}
         </small>
-        <Button variant="outline" disabled={disabled} onClick={() => run(() => refresh())}>
-          <RefreshCw />
-          Refresh
-        </Button>
+        <div className="ops-actions">
+          {coordinator && (
+            <label className="ops-inline-check">
+              <input
+                type="checkbox"
+                checked={autoPoll}
+                onChange={(e) => setAutoPoll(e.target.checked)}
+              />
+              Auto-refresh (10s)
+            </label>
+          )}
+          <Button variant="outline" disabled={disabled} onClick={() => run(() => refresh())}>
+            <RefreshCw />
+            Refresh
+          </Button>
+        </div>
       </div>
       {error && (
         <p className="notice amber" role="alert">
@@ -439,12 +606,56 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
               </div>
             ))}
           </div>
+          {graph && (
+            <OperationsMap
+              nodes={graph.nodes}
+              edges={graph.edges}
+              hazards={hazards}
+              zones={data.zones}
+              route={route}
+              simulationMode={graph.simulation_mode}
+              online={online}
+            />
+          )}
           <div className="ops-grid">
             <section className="panel pad stack">
               <h2>
                 <Activity /> Incident review
               </h2>
-              {data.incidents.map((i) => (
+              {data.incidents.map((i) => {
+                const intel = intelByIncident[i.incident_id]
+                const latestOut = intel?.history.find((h) => h.status === 'active') ?? intel?.history[0]
+                const perReport = intel
+                  ? Array.from(
+                      intel.history
+                        .reduce((acc, row) => {
+                          const key = (row as { event_id?: string }).event_id ?? row.job_id
+                          if (!acc.has(key)) acc.set(key, row)
+                          return acc
+                        }, new Map<string, (typeof intel.history)[number]>())
+                        .values(),
+                    )
+                  : []
+                const allNeeds = Array.from(
+                  new Set(perReport.flatMap((h) => h.output?.needs ?? [])),
+                )
+                const allCategories = Array.from(
+                  new Set(perReport.flatMap((h) => h.output?.categories ?? [])),
+                )
+                const allMissing = Array.from(
+                  new Set(perReport.flatMap((h) => h.output?.missing_inputs ?? [])),
+                )
+                const allUnknown = Array.from(
+                  new Set(perReport.flatMap((h) => h.output?.unknown_fields ?? [])),
+                )
+                const allContradictions = Array.from(
+                  new Set(perReport.flatMap((h) => h.output?.contradictions ?? [])),
+                )
+                const allReviewReasons = Array.from(
+                  new Set(perReport.flatMap((h) => h.output?.review_reasons ?? [])),
+                )
+                const out = latestOut?.output
+                return (
                 <div className="ops-row" key={i.incident_id}>
                   <b>
                     {short(i.incident_id)} · {readable(i.state)} · {i.reports} reports
@@ -457,6 +668,162 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                     Estimated people · {i.estimated_people ?? 'Unknown'}{' '}
                     {i.stale && '· Reassessment required'}
                   </small>
+                  <div className="ops-actions">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={() => run(() => inspectIncident(i.incident_id))}
+                    >
+                      <BrainCircuit />
+                      {openIntel[i.incident_id] ? 'Hide AI details' : 'Inspect AI intelligence'}
+                    </Button>
+                  </div>
+                  {openIntel[i.incident_id] && intel && (
+                    <div className="ops-ai-box stack-tight">
+                      <small className="teal">
+                        Engine assessment v{intel.incident_version} · Evidence rev{' '}
+                        {intel.evidence_revision} ·{' '}
+                        {intel.emergency_review ? 'Emergency review flag' : 'Standard review'}
+                      </small>
+                      {allNeeds.length > 0 && (
+                        <div className="ops-tags">
+                          {allNeeds.map((n) => (
+                            <span key={n} className="ops-tag">
+                              Need: {readable(n)}
+                            </span>
+                          ))}
+                          {allCategories.map((c) => (
+                            <span key={c} className="ops-tag">
+                              {readable(c)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {out?.score_min != null && out?.score_max != null && (
+                        <small>
+                          Priority range · {percent(out.score_min)} to {percent(out.score_max)}
+                        </small>
+                      )}
+                      {allMissing.length > 0 && (
+                        <small className="amber">
+                          Missing inputs (never coerced to zero):{' '}
+                          {allMissing.map(readable).join(', ')}
+                        </small>
+                      )}
+                      {allUnknown.length > 0 && (
+                        <small className="amber">
+                          Unknown fields: {allUnknown.map(readable).join(', ')}
+                        </small>
+                      )}
+                      {allContradictions.length > 0 && (
+                        <small className="amber">
+                          Contradictions preserved: {allContradictions.join(' · ')}
+                        </small>
+                      )}
+                      {allReviewReasons.length > 0 && (
+                        <small className="amber">
+                          Review triggers: {allReviewReasons.join(' · ')}
+                        </small>
+                      )}
+                      {out?.reasons && out.reasons.length > 0 && (
+                        <small className="muted">Reasons: {out.reasons.join(' · ')}</small>
+                      )}
+                      {out?.limitations && (
+                        <small className="muted">Limitations: {out.limitations}</small>
+                      )}
+                      {latestOut && (
+                        <small className="muted">
+                          Provenance: {latestOut.nlp_version} / {latestOut.evidence_version} /{' '}
+                          {latestOut.priority_version} · Snapshot {short(latestOut.snapshot_fingerprint)}
+                        </small>
+                      )}
+                      {intel.override && (
+                        <small className="teal">
+                          Human override ({short(intel.override.actor_id)}): {intel.override.reason}
+                          {intel.override_stale ? ' · Stale after new evidence' : ''}
+                        </small>
+                      )}
+                    </div>
+                  )}
+                  {i.state !== 'reported' && (
+                    <details>
+                      <summary>Adjust priority override</summary>
+                      <form
+                        className="stack"
+                        onSubmit={(event) => {
+                          event.preventDefault()
+                          const form = new FormData(event.currentTarget)
+                          void run(async () => {
+                            await get('/incidents/' + i.incident_id + '/override', {
+                              ...cmd(i.version),
+                              zone_id: String(form.get('zone')) || null,
+                              priority_score: Number(form.get('priority')) / 100,
+                              confidence_score: i.confidence_score,
+                              urgency_score: i.urgency_score,
+                              people_estimate: form.get('people') ? Number(form.get('people')) : i.estimated_people,
+                              reason: String(form.get('reason')),
+                              emergency_review: Boolean(form.get('emergency_review')),
+                            })
+                            await refresh()
+                            const freshIntel = await get<IncidentAssessmentDetail>(
+                              '/incidents/' + i.incident_id + '/assessment',
+                            )
+                            setIntelByIncident((prev) => ({ ...prev, [i.incident_id]: freshIntel }))
+                          })
+                        }}
+                      >
+                        <label>
+                          Zone
+                          <select name="zone" defaultValue={data.zones[0]?.zone_id ?? ''}>
+                            {data.zones.map((z) => (
+                              <option key={z.zone_id} value={z.zone_id}>
+                                {z.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Override priority (%)
+                          <input
+                            type="number"
+                            required
+                            min="0"
+                            max="100"
+                            defaultValue={
+                              i.priority_score !== null ? Math.round(i.priority_score * 100) : 85
+                            }
+                            name="priority"
+                          />
+                        </label>
+                        <label>
+                          People estimate (optional)
+                          <input
+                            type="number"
+                            min="0"
+                            defaultValue={i.estimated_people ?? ''}
+                            name="people"
+                          />
+                        </label>
+                        <label className="ops-inline-check">
+                          <input
+                            type="checkbox"
+                            name="emergency_review"
+                            defaultChecked={(i.urgency_score ?? 0) >= 0.8}
+                          />
+                          Emergency human-review override
+                        </label>
+                        <label>
+                          Override reason
+                          <input name="reason" minLength={3} required />
+                        </label>
+                        <Button type="submit" disabled={disabled}>
+                          Record priority override
+                        </Button>
+                      </form>
+                    </details>
+                  )}
                   {stock && i.state === 'reported' && (
                     <details>
                       <summary>Review needs</summary>
@@ -527,7 +894,8 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                     </details>
                   )}
                 </div>
-              ))}
+                )
+              })}
               <details>
                 <summary>Report evidence ({data.reports.length})</summary>
                 {data.reports.map((r) => (
@@ -596,22 +964,101 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
               <h2>
                 <Radio /> Silent-zone review
               </h2>
-              {data.zones.map((z) => (
-                <div key={z.name} className="ops-row">
+              {data.zones.map((z) => {
+                const zd = zoneDetails.find((a) => a.zone_id === z.zone_id && !a.stale) ??
+                  zoneDetails.find((a) => a.zone_id === z.zone_id)
+                return (
+                <div key={z.name} className="ops-row stack-tight">
                   <b className={z.outreach_candidate ? 'amber' : ''}>
                     {z.name} ·{' '}
                     {z.outreach_candidate ? 'Investigate' : readable(z.classification ?? 'Unknown')}
                   </b>
                   <p>
                     Estimated risk · {z.estimated_risk ?? 'Unknown'} · {z.freshness ?? 'Unassessed'}
+                    {zd && zd.confidence !== null && ` · Confidence ${percent(zd.confidence)}`}
+                    {zd?.stale && ' · Stale after telemetry update'}
                     {z.observed_at && (
                       <small className="block">
                         As assessed · {new Date(z.observed_at).toLocaleString()}
                       </small>
                     )}
                   </p>
+                  {zd && (
+                    <>
+                      <small className="muted">{zd.recommended_action}</small>
+                      {zd.reason_codes.length > 0 && (
+                        <small className="muted">Reasons: {zd.reason_codes.join(' · ')}</small>
+                      )}
+                    </>
+                  )}
+                  <details>
+                    <summary>Update telemetry</summary>
+                    <form
+                      className="stack"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        const form = new FormData(event.currentTarget)
+                        const connStatus = String(form.get('connectivity_status')) as
+                          | 'unknown'
+                          | 'confirmed_loss'
+                          | 'degraded'
+                          | 'connected'
+                        const popRaw = String(form.get('population_estimate')).trim()
+                        const hazRaw = String(form.get('hazard_severity')).trim()
+                        const connRaw = String(form.get('connectivity_estimate')).trim()
+                        const covRaw = String(form.get('evidence_coverage')).trim()
+                        void run(async () => {
+                          await get(
+                            '/zones/' + z.zone_id + '/telemetry',
+                            {
+                              ...cmd(zd?.zone_version ?? 1),
+                              connectivity_status: connStatus,
+                              connectivity_estimate:
+                                connStatus === 'unknown' || !connRaw ? null : Number(connRaw),
+                              hazard_severity: hazRaw ? Number(hazRaw) : null,
+                              population_estimate: popRaw ? Number(popRaw) : null,
+                              evidence_coverage: covRaw ? Number(covRaw) : null,
+                              last_observation_at: new Date().toISOString(),
+                            },
+                            'PUT',
+                          )
+                          await refresh()
+                        })
+                      }}
+                    >
+                      <label>
+                        Connectivity status
+                        <select name="connectivity_status" defaultValue="degraded">
+                          <option value="unknown">Unknown (not assumed offline)</option>
+                          <option value="confirmed_loss">Confirmed communications loss</option>
+                          <option value="degraded">Degraded connectivity</option>
+                          <option value="connected">Connected</option>
+                        </select>
+                      </label>
+                      <label>
+                        Connectivity estimate (0–1, blank if unknown)
+                        <input type="number" step="0.01" min="0" max="1" name="connectivity_estimate" defaultValue="0.1" />
+                      </label>
+                      <label>
+                        Hazard severity (0–1)
+                        <input type="number" step="0.01" min="0" max="1" name="hazard_severity" defaultValue="0.85" />
+                      </label>
+                      <label>
+                        Population estimate
+                        <input type="number" min="1" name="population_estimate" defaultValue="1200" />
+                      </label>
+                      <label>
+                        Evidence coverage (0–1)
+                        <input type="number" step="0.01" min="0" max="1" name="evidence_coverage" defaultValue="0.2" />
+                      </label>
+                      <Button type="submit" disabled={disabled}>
+                        Save zone telemetry
+                      </Button>
+                    </form>
+                  </details>
                 </div>
-              ))}
+                )
+              })}
               <Button
                 variant="outline"
                 disabled={disabled}
@@ -652,6 +1099,29 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                   </p>
                 </div>
               ))}
+              {allocSnap && allocSnap.incomplete_cases.length > 0 && (
+                <div className="ops-ai-box stack-tight">
+                  <b className="amber">Excluded incomplete priority cases</b>
+                  {allocSnap.incomplete_cases.map((c) => (
+                    <small key={c.incident_id}>
+                      {short(c.incident_id)}: {c.reason}
+                    </small>
+                  ))}
+                </div>
+              )}
+              {allocSnap && allocSnap.unmet_escalations.length > 0 && (
+                <div className="ops-ai-box stack-tight">
+                  <b className="amber">Unmet &amp; outreach escalations</b>
+                  {allocSnap.unmet_escalations.map((esc, idx) => (
+                    <small key={idx}>
+                      {esc.incident_id ? `Incident ${short(esc.incident_id)}` : `Zone ${short(esc.zone_id ?? '')}`}
+                      {esc.unmet ? ` · Unmet ${esc.unmet}` : ''}
+                      {esc.recommended_action ? ` · ${esc.recommended_action}` : ''}
+                      {esc.reasons?.length ? ` · ${esc.reasons.join(' · ')}` : ''}
+                    </small>
+                  ))}
+                </div>
+              )}
               {session.inventory && stock && (
                 <Button
                   disabled={disabled}
@@ -816,16 +1286,67 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
             </p>
           ))}
           {route && (
-            <p className={route.status === 'feasible' && online ? 'teal' : 'amber'}>
-              Route · {readable(route.status)}{' '}
-              {route.status === 'feasible' &&
-                route.distance_m !== null &&
-                '· ' + route.distance_m + ' m'}{' '}
-              {route.requires_manual_review && '· Manual review required'} · {route.calculated_at}
-            </p>
+            <div className="ops-ai-box stack-tight">
+              <p className={route.status === 'feasible' && online ? 'teal' : 'amber'}>
+                Route · {readable(route.status)}{' '}
+                {route.status === 'feasible' &&
+                  route.distance_m !== null &&
+                  '· ' + route.distance_m + ' m'}{' '}
+                {route.requires_manual_review && '· Manual review required'} · {route.calculated_at}
+              </p>
+              {route.reason_code && (
+                <small className="amber">Route status code · {readable(route.reason_code)}</small>
+              )}
+              {route.excluded_roads && route.excluded_roads.length > 0 && (
+                <small className="amber">
+                  Excluded roads:{' '}
+                  {route.excluded_roads.map((x) => `${short(x.road_id)} (${readable(x.reason)})`).join(' · ')}
+                </small>
+              )}
+              {route.warnings && route.warnings.length > 0 && (
+                <small className="amber">{route.warnings.join(' · ')}</small>
+              )}
+              {route.offline_caveat && <small className="muted">{route.offline_caveat}</small>}
+            </div>
           )}
           {coordinator ? (
             <>
+              {graph && graph.nodes.length > 1 && (
+                <div className="ops-actions">
+                  <label>
+                    Origin
+                    <select value={from?.node_id ?? ''} onChange={(e) => setFromNodeId(e.target.value)}>
+                      {graph.nodes.map((n) => (
+                        <option key={n.node_id} value={n.node_id}>
+                          {n.name} ({n.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Destination
+                    <select value={to?.node_id ?? ''} onChange={(e) => setToNodeId(e.target.value)}>
+                      {graph.nodes.map((n) => (
+                        <option key={n.node_id} value={n.node_id}>
+                          {n.name} ({n.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Mode
+                    <select
+                      value={travelMode}
+                      onChange={(e) => setTravelMode(e.target.value as typeof travelMode)}
+                    >
+                      <option value="car">Car</option>
+                      <option value="truck">Truck</option>
+                      <option value="motorcycle">Motorcycle</option>
+                      <option value="walking">Walking</option>
+                    </select>
+                  </label>
+                </div>
+              )}
               <div className="ops-actions">
                 <Button disabled={disabled || !from || !to} onClick={() => run(calculate)}>
                   {route ? 'Recalculate route' : 'Calculate route'} · {from?.name} to {to?.name}
