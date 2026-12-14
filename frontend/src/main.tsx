@@ -176,7 +176,11 @@ function App() {
                 </div>
               }
             >
-              {ops?<Operations online={online}/>:<Console screen={current} focus={focus} />}
+              {ops ? (
+                <Operations online={online} />
+              ) : (
+                <Console screen={current} focus={focus} rawScreen={screen} />
+              )}
             </Suspense>
           </ScreenBoundary>
         )}

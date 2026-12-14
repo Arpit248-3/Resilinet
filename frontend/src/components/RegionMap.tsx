@@ -26,6 +26,8 @@ import { clock, code } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Sheet } from './ui/sheet'
 import { terrain } from './terrain'
+import { OSM_ATTRIBUTION, SOUTH_CORRIDOR_SEGMENTS } from './corridor'
+import { isTelemetryStale, type ResponderTelemetryPoint } from '@/responderQueue'
 
 export type GpsCapture = {
   id: string
@@ -121,6 +123,7 @@ type Props = {
   destination?: string
   alternativeRoadIds?: string[]
   gpsPoints?: GpsCapture[]
+  responderPoints?: ResponderTelemetryPoint[]
   large?: boolean
 }
 
@@ -196,6 +199,7 @@ export function RegionMap({
   destination,
   alternativeRoadIds,
   gpsPoints = [],
+  responderPoints = [],
   large,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
@@ -205,6 +209,7 @@ export function RegionMap({
   const [expanded, expand] = useState(false)
   const [options, show] = useState(false)
   const [coordinateMode, setCoordinateMode] = useState(false)
+  const [useOsmTiles, setUseOsmTiles] = useState(false)
   const [visible, setVisible] = useState({
     incidents: true,
     zones: true,
@@ -253,6 +258,22 @@ export function RegionMap({
       L.imageOverlay(terrain(), background).addTo(map)
       map.setMaxBounds(background)
     } else {
+      if (useOsmTiles && navigator.onLine) {
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 18,
+          opacity: 0.45,
+        }).addTo(map)
+      }
+      for (const seg of SOUTH_CORRIDOR_SEGMENTS) {
+        L.polyline(seg.coordinates, {
+          color: '#3a5772',
+          weight: 2,
+          dashArray: '4 4',
+          opacity: 0.7,
+        })
+          .addTo(map)
+          .bindTooltip(`${seg.name} · ${OSM_ATTRIBUTION}`)
+      }
       drawGeoGraticule(map, extent)
       L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
     }
@@ -437,13 +458,33 @@ export function RegionMap({
         }
       })
     }
+    if (!useSchematic && responderPoints.length > 0) {
+      for (const rp of responderPoints) {
+        const stale = isTelemetryStale(rp.observed_at)
+        L.circle([rp.latitude, rp.longitude], {
+          radius: Math.max(5, rp.accuracy_m),
+          color: stale ? '#ffb441' : '#77baff',
+          weight: 1.5,
+          fillOpacity: 0.14,
+          interactive: false,
+        }).addTo(map)
+        L.marker([rp.latitude, rp.longitude], {
+          icon: marker(Compass, stale ? 'amber' : 'blue', `Responder ${code(rp.actor_id)}`),
+          title: `Responder ${code(rp.actor_id)}`,
+        })
+          .addTo(map)
+          .bindTooltip(
+            `Responder ${code(rp.actor_id)} · ${stale ? 'Stale' : 'Fresh'} · ±${Math.round(rp.accuracy_m)} m (${clock(rp.observed_at)} UTC)`,
+          )
+      }
+    }
     return () => {
       active = false
       observer.disconnect()
       map.remove()
       api.current = null
     }
-  }, [ops, visible, destination, alternativeRoadIds, selectedId, gpsPoints, useSchematic])
+  }, [ops, visible, destination, alternativeRoadIds, selectedId, gpsPoints, responderPoints, useSchematic, useOsmTiles])
 
   return (
     <section className={'panel map-panel ' + (large ? 'full' : '')}>
@@ -505,6 +546,17 @@ export function RegionMap({
                 {layers[key]}
               </label>
             ))}
+            {!useSchematic && (
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={!navigator.onLine}
+                  checked={useOsmTiles && navigator.onLine}
+                  onChange={() => setUseOsmTiles(!useOsmTiles)}
+                />
+                OSM street tiles (online only)
+              </label>
+            )}
           </fieldset>
         )}
         {!!ops.sites.length && (
@@ -563,7 +615,12 @@ export function RegionMap({
             Alternative
           </span>
         )}
-        <span className="muted">Responders: telemetry pending backend</span>
+        {!useSchematic && <span className="muted">{OSM_ATTRIBUTION}</span>}
+        <span className="muted">
+          {responderPoints.length
+            ? `Responders tracked: ${responderPoints.length}`
+            : 'Responders: telemetry pending backend'}
+        </span>
       </div>
       {expanded && (
         <Sheet title="Map explorer" wide close={() => expand(false)}>
