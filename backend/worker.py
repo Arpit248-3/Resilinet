@@ -27,14 +27,14 @@ from backend.integrations import (
 from backend.logs import record
 from backend.persistence.db import database, now, stamp, write
 from backend.persistence.v1 import analyses, assessments, incidents, jobs, links, reports
-from backend.persistence.v2 import assignments, delivery_events
-from backend.persistence.v3 import decisions, reviews
+from backend.persistence.v2 import assignments, inventory
 from backend.persistence.v4 import events, transitions
 from backend.persistence.v5 import (
     incident_intelligence_state,
     report_intelligence,
     zone_telemetry,
 )
+from backend.persistence.v6 import assignment_item_custody
 from backend.schemas import SOS, Assessment
 from backend.service import current_link, trace
 
@@ -59,7 +59,6 @@ def backoff(attempt: int) -> float:
 
 
 def _source_key(scope: str, user_id: str, event_id: str) -> str:
-    guest_marker = str(uuid4())  # unreachable sentinel fallback
     from uuid import uuid5
 
     guest_marker = str(uuid5(UUID(scope), "guest-reports"))
@@ -173,36 +172,30 @@ def _load_snapshot(
         ).first()
         if phase:
             needs = json.loads(phase.needs_json)
-            requested_units = sum(int(n["quantity"]) for n in needs)
-            del_rows = session.execute(
-                select(delivery_events.c.original_json)
-                .join(
-                    assignments,
-                    (assignments.c.disaster_id == scope)
-                    & (assignments.c.assignment_id == delivery_events.c.assignment_id),
+            # Arpit's priority context takes one quantity. Different resources
+            # cannot be added, and field observations alone do not retire demand.
+            if len(needs) == 1:
+                need = needs[0]
+                requested_units = need["quantity"]
+                fulfilled_units = session.scalar(
+                    select(func.coalesce(func.sum(assignment_item_custody.c.delivered_qty), 0))
+                    .select_from(assignment_item_custody)
+                    .join(
+                        assignments,
+                        (assignments.c.disaster_id == scope)
+                        & (assignments.c.assignment_id == assignment_item_custody.c.assignment_id),
+                    )
+                    .join(
+                        inventory,
+                        (inventory.c.disaster_id == scope)
+                        & (inventory.c.stock_id == assignment_item_custody.c.stock_id),
+                    )
+                    .where(
+                        assignment_item_custody.c.disaster_id == scope,
+                        assignments.c.incident_id == inc_id,
+                        inventory.c.resource_id == need["resource_id"],
+                    )
                 )
-                .join(
-                    reviews,
-                    (reviews.c.disaster_id == scope)
-                    & (reviews.c.event_id == delivery_events.c.event_id),
-                )
-                .join(
-                    decisions,
-                    (decisions.c.disaster_id == scope)
-                    & (decisions.c.event_id == delivery_events.c.event_id),
-                )
-                .where(
-                    delivery_events.c.disaster_id == scope,
-                    assignments.c.incident_id == inc_id,
-                    reviews.c.reason == "owner",
-                    decisions.c.decision == "verified_evidence",
-                )
-            ).all()
-            fulfilled_units = sum(
-                int(line["quantity"])
-                for r in del_rows
-                for line in json.loads(r.original_json).get("items", [])
-            )
 
     return AnalysisSnapshot(
         disaster_id=UUID(scope),
@@ -598,4 +591,9 @@ if __name__ == "__main__":
     adapter = getattr(import_module(module), name)
     if not callable(adapter):
         parser.error("An analysis callable is required")
-    run(Settings(), adapter, once=args.once)
+    settings = Settings()
+    if args.adapter == "backend.engine_adapter:analyze":
+        from backend.engine_adapter import ArpitIntelligenceAdapter
+
+        adapter = ArpitIntelligenceAdapter(settings)
+    run(settings, adapter, once=args.once)

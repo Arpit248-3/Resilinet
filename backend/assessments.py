@@ -14,7 +14,6 @@ from sqlalchemy import select, update
 from backend.advisory import ProposedItem, Recommendation
 from backend.canonical import canonical_json
 from backend.engine_adapter import (
-    BoundedEngineRunner,
     ZoneTelemetryInput,
     assess_zones_adapter,
     recommend_allocations_adapter,
@@ -149,6 +148,19 @@ def mark_incident_stale(s, scope: str, incident_ids: list[str | None], reason: s
     targets = [i for i in incident_ids if i]
     if not targets:
         return
+    affected_zones = select(incident_intelligence_state.c.zone_id).where(
+        incident_intelligence_state.c.disaster_id == scope,
+        incident_intelligence_state.c.incident_id.in_(targets),
+    )
+    s.execute(
+        update(zone_assessments)
+        .where(
+            zone_assessments.c.disaster_id == scope,
+            zone_assessments.c.zone_id.in_(affected_zones),
+            zone_assessments.c.stale == 0,
+        )
+        .values(stale=1)
+    )
     s.execute(
         update(incident_intelligence_state)
         .where(
@@ -451,6 +463,18 @@ def override_incident_assessment(
                     updated_at=at,
                 )
             )
+        # Initial association keeps the last outreach assessment as context.
+        # Moving an already linked case changes both zones' evidence.
+        if item.zone_id and state and state.zone_id and str(item.zone_id) != state.zone_id:
+            s.execute(
+                update(zone_assessments)
+                .where(
+                    zone_assessments.c.disaster_id == scope,
+                    zone_assessments.c.zone_id.in_([state.zone_id, str(item.zone_id)]),
+                    zone_assessments.c.stale == 0,
+                )
+                .values(stale=1)
+            )
         trace(s, scope, "incident.override", inc_id, request.state.correlation_id, actor.user)
         return _incident_view(s, scope, inc_id)
 
@@ -472,11 +496,12 @@ def update_zone_telemetry(
         existing = s.execute(
             select(zone_telemetry).filter_by(disaster_id=scope, zone_id=zid)
         ).first()
-        cur_ver = existing.version if existing else 1
+        cur_ver = existing.version if existing else zone_row.version
         if cur_ver != item.expected_version:
             raise Problem(409, "stale_version")
         at = stamp(now())
-        new_ver = (existing.version + 1) if existing else 1
+        # On creation the expected version belongs to the zone, not to a telemetry row.
+        new_ver = existing.version + 1 if existing else 1
         new_rev = (existing.evidence_revision + 1) if existing else 1
         conn_val = None if item.connectivity_status == "unknown" else item.connectivity_estimate
         obs_str = stamp(item.last_observation_at) if item.last_observation_at else None
@@ -571,6 +596,79 @@ def list_zone_assessments(
         return [_zone_view(r) for r in rows]
 
 
+def _zone_inputs(s, scope):
+    zone_rows = s.execute(
+        select(zones).filter_by(disaster_id=scope).order_by(zones.c.zone_id)
+    ).all()
+    if not zone_rows:
+        return (), ()
+    tel_rows = {
+        r.zone_id: r for r in s.execute(select(zone_telemetry).filter_by(disaster_id=scope)).all()
+    }
+    # Count distinct non-rejected reports per zone via linked incidents; fallback to total if 1 zone.
+    zone_report_counts: Counter[str] = Counter()
+    inc_zone = {
+        r.incident_id: r.zone_id
+        for r in s.execute(
+            select(
+                incident_intelligence_state.c.incident_id,
+                incident_intelligence_state.c.zone_id,
+            ).where(
+                incident_intelligence_state.c.disaster_id == scope,
+                incident_intelligence_state.c.zone_id.is_not(None),
+            )
+        ).all()
+    }
+    latest_links = {}
+    for lk in s.execute(
+        select(links.c.event_id, links.c.incident_id, links.c.version)
+        .filter_by(disaster_id=scope)
+        .order_by(links.c.event_id, links.c.version)
+    ).all():
+        latest_links[lk.event_id] = lk.incident_id
+    for _ev_id, inc_id in latest_links.items():
+        if inc_id and inc_id in inc_zone:
+            zone_report_counts[inc_zone[inc_id]] += 1
+    total_reports = len(
+        s.scalars(
+            select(events.c.event_id).where(
+                events.c.disaster_id == scope, events.c.status != "rejected"
+            )
+        ).all()
+    )
+    zone_inputs = []
+    for z in zone_rows:
+        t = tel_rows.get(z.zone_id)
+        obs_at = (
+            datetime.fromisoformat(t.last_observation_at) if t and t.last_observation_at else None
+        )
+        rep_count = zone_report_counts[z.zone_id]
+        if len(zone_rows) == 1 and rep_count == 0 and t is not None:
+            rep_count = total_reports
+        zone_inputs.append(
+            ZoneTelemetryInput(
+                zone_id=UUID(z.zone_id),
+                zone_version=t.version if t else z.version,
+                evidence_revision=t.evidence_revision if t else 1,
+                population_estimate=t.population_estimate if t else None,
+                hazard_severity=t.hazard_severity if t else None,
+                connectivity_estimate=t.connectivity_estimate if t else None,
+                connectivity_status=t.connectivity_status if t else "unknown",
+                report_count=rep_count,
+                observed_at=obs_at,
+                evidence_coverage=t.evidence_coverage if t else None,
+            )
+        )
+    current = tuple(
+        s.scalars(
+            select(zone_assessments.c.assessment_id)
+            .filter_by(disaster_id=scope, stale=0)
+            .order_by(zone_assessments.c.zone_id)
+        )
+    )
+    return tuple(zone_inputs), current
+
+
 @router.post(BASE + "/zones/assess")
 def assess_silent_zones_endpoint(
     disaster_id: UUID,
@@ -582,74 +680,10 @@ def assess_silent_zones_endpoint(
     cutoff = item.as_of if item and item.as_of else now()
     with reading(request.app.state.engine) as s:
         authorize(s, scope, identity, "coordinator")
-        zone_rows = s.execute(
-            select(zones).filter_by(disaster_id=scope).order_by(zones.c.zone_id)
-        ).all()
-        if not zone_rows:
+        zone_inputs, baseline = _zone_inputs(s, scope)
+        if not zone_inputs:
             return []
-        tel_rows = {
-            r.zone_id: r
-            for r in s.execute(select(zone_telemetry).filter_by(disaster_id=scope)).all()
-        }
-        # Count distinct non-rejected reports per zone via linked incidents; fallback to total if 1 zone.
-        zone_report_counts: Counter[str] = Counter()
-        inc_zone = {
-            r.incident_id: r.zone_id
-            for r in s.execute(
-                select(
-                    incident_intelligence_state.c.incident_id,
-                    incident_intelligence_state.c.zone_id,
-                ).where(
-                    incident_intelligence_state.c.disaster_id == scope,
-                    incident_intelligence_state.c.zone_id.is_not(None),
-                )
-            ).all()
-        }
-        latest_links = {}
-        for lk in s.execute(
-            select(links.c.event_id, links.c.incident_id, links.c.version)
-            .filter_by(disaster_id=scope)
-            .order_by(links.c.event_id, links.c.version)
-        ).all():
-            latest_links[lk.event_id] = lk.incident_id
-        for _ev_id, inc_id in latest_links.items():
-            if inc_id and inc_id in inc_zone:
-                zone_report_counts[inc_zone[inc_id]] += 1
-        total_reports = len(
-            s.scalars(
-                select(events.c.event_id).where(
-                    events.c.disaster_id == scope, events.c.status != "rejected"
-                )
-            ).all()
-        )
-        zone_inputs = []
-        for z in zone_rows:
-            t = tel_rows.get(z.zone_id)
-            obs_at = (
-                datetime.fromisoformat(t.last_observation_at)
-                if t and t.last_observation_at
-                else None
-            )
-            rep_count = zone_report_counts[z.zone_id]
-            if len(zone_rows) == 1 and rep_count == 0 and t is not None:
-                rep_count = total_reports
-            zone_inputs.append(
-                ZoneTelemetryInput(
-                    zone_id=UUID(z.zone_id),
-                    zone_version=t.version if t else z.version,
-                    evidence_revision=t.evidence_revision if t else 1,
-                    population_estimate=t.population_estimate if t else None,
-                    hazard_severity=t.hazard_severity if t else None,
-                    connectivity_estimate=t.connectivity_estimate if t else None,
-                    connectivity_status=t.connectivity_status if t else "unknown",
-                    report_count=rep_count,
-                    observed_at=obs_at,
-                    evidence_coverage=t.evidence_coverage if t else None,
-                )
-            )
-    runner = getattr(request.app.state, "engine_runner", None) or BoundedEngineRunner(
-        request.app.state.settings.engine_concurrency
-    )
+    runner = request.app.state.engine_runner
     loader = getattr(request.app.state, "engine_loader", None)
     try:
         assessed = assess_zones_adapter(
@@ -670,6 +704,8 @@ def assess_silent_zones_endpoint(
     stored_views = []
     with write(request.app.state.engine) as s:
         actor = authorize(s, scope, identity, "coordinator")
+        if _zone_inputs(s, scope) != (zone_inputs, baseline):
+            raise Problem(409, "stale_version")
         for res in assessed:
             zid = str(res.zone_id)
             s.execute(
@@ -937,8 +973,8 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
             res_qty = held[(inc.incident_id, rid, unit)]
             tr_qty = in_transit[(inc.incident_id, rid, unit)]
             del_qty = delivered[(inc.incident_id, rid, unit)]
-            ful_qty = tr_qty + del_qty
-            outstanding = max(0, gross_qty - res_qty - ful_qty)
+            ful_qty = del_qty
+            outstanding = max(0, gross_qty - res_qty - tr_qty - ful_qty)
             confirmed_demand.append(
                 {
                     "incident_id": inc.incident_id,
@@ -954,7 +990,7 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
                     "outstanding_quantity": outstanding,
                 }
             )
-            if priority_score is None:
+            if priority_score is None or (intel and (intel.stale or intel.override_stale)):
                 incomplete_cases.append(
                     {
                         "incident_id": inc.incident_id,
@@ -974,7 +1010,8 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
                         "resource_id": rid,
                         "unit": unit,
                         "gross_quantity": gross_qty,
-                        "reserved_quantity": res_qty,
+                        # The engine's reserved input represents all unfulfilled commitments.
+                        "reserved_quantity": res_qty + tr_qty,
                         "fulfilled_quantity": ful_qty,
                         "priority_score": priority_score,
                         "waiting_minutes": waiting,
@@ -1064,9 +1101,7 @@ def get_allocation_snapshot(
             s, scope, str(warehouse_id) if warehouse_id else None, cutoff
         )
 
-    runner = getattr(request.app.state, "engine_runner", None) or BoundedEngineRunner(
-        request.app.state.settings.engine_concurrency
-    )
+    runner = request.app.state.engine_runner
     loader = getattr(request.app.state, "engine_loader", None)
     unavailable = []
     recs_list = []
@@ -1112,6 +1147,7 @@ def get_allocation_snapshot(
     )
 
 
+@router.post("/api/allocate")
 @router.post(BASE + "/allocations/propose")
 def propose_allocation_plan(
     disaster_id: UUID,
@@ -1140,9 +1176,7 @@ def propose_allocation_plan(
         )
     if not chosen_wh:
         raise Problem(404, "not_found")
-    runner = getattr(request.app.state, "engine_runner", None) or BoundedEngineRunner(
-        request.app.state.settings.engine_concurrency
-    )
+    runner = request.app.state.engine_runner
     loader = getattr(request.app.state, "engine_loader", None)
     try:
         recs, escalations = recommend_allocations_adapter(
@@ -1249,6 +1283,8 @@ def propose_allocation_plan(
     return {
         "schema_version": 1,
         "plan_id": pid,
+        "items": [x.model_dump(mode="json") for x in proposal.items],
+        "version": proposal.version,
         "status": "proposed",
         "stale": False,
         "escalations": list(escalations),

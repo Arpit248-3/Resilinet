@@ -587,6 +587,11 @@ def list_public_keys(engine, scope: str) -> list[PublicKeyView]:
 
 def verify_receipt(engine, item: VerifyReceiptRequest) -> ReceiptVerifyResponse:
     """Strictly read-only verification separating Ed25519 signature validity, key trust, and physical evidence."""
+    with reading(engine) as s:
+        return verify_in_snapshot(s, item)
+
+
+def verify_in_snapshot(s, item: VerifyReceiptRequest) -> ReceiptVerifyResponse:
     rec = item.receipt
     scope = str(rec.disaster_id)
     kid = str(rec.key_id)
@@ -598,136 +603,131 @@ def verify_receipt(engine, item: VerifyReceiptRequest) -> ReceiptVerifyResponse:
     sig_bytes = _b64u_decode(item.signature_b64)
 
     warnings: list[str] = []
-    with reading(engine) as s:
-        meta = s.execute(
-            select(signing_key_metadata).filter_by(disaster_id=scope, key_id=kid)
-        ).first()
-        legacy_key = s.execute(
-            select(trusted_keys).filter_by(disaster_id=scope, key_id=kid)
-        ).first()
+    meta = s.execute(select(signing_key_metadata).filter_by(disaster_id=scope, key_id=kid)).first()
+    legacy_key = s.execute(select(trusted_keys).filter_by(disaster_id=scope, key_id=kid)).first()
 
-        key_status: Literal["active", "retired", "revoked", "unknown"] = "unknown"
-        compromised = False
-        crypto_valid = False
-        issuer_ok = True
+    key_status: Literal["active", "retired", "revoked", "unknown"] = "unknown"
+    compromised = False
+    crypto_valid = False
+    issuer_ok = True
 
-        if meta:
-            key_status = meta.status
-            compromised = bool(meta.compromised)
-            issuer_ok = meta.issuer_id == rec.issuer_id
-            try:
-                decode_public_key(meta.public_key_b64).verify(sig_bytes, signing_bytes)
-                crypto_valid = True
-            except (InvalidSignature, ValueError):
-                crypto_valid = False
-        elif legacy_key:
-            key_status = legacy_key.status
-            try:
-                decode_public_key(legacy_key.public_key_b64).verify(sig_bytes, signing_bytes)
-                crypto_valid = True
-            except (InvalidSignature, ValueError):
-                crypto_valid = False
+    if meta:
+        key_status = meta.status
+        compromised = bool(meta.compromised)
+        issuer_ok = meta.issuer_id == rec.issuer_id
+        try:
+            decode_public_key(meta.public_key_b64).verify(sig_bytes, signing_bytes)
+            crypto_valid = True
+        except (InvalidSignature, ValueError):
+            crypto_valid = False
+    elif legacy_key:
+        key_status = legacy_key.status
+        try:
+            decode_public_key(legacy_key.public_key_b64).verify(sig_bytes, signing_bytes)
+            crypto_valid = True
+        except (InvalidSignature, ValueError):
+            crypto_valid = False
 
-        if key_status == "unknown":
-            trust_status: Literal[
-                "valid_active",
-                "valid_retired",
-                "revoked_untrusted",
-                "unknown_issuer",
-                "invalid_signature",
-                "key_issuer_mismatch",
-            ] = "unknown_issuer"
-            trusted_issuer = False
-            warnings.append("Issuer key identifier is not in the trusted key registry.")
-        elif not crypto_valid:
-            trust_status = "invalid_signature"
-            trusted_issuer = False
-            warnings.append("Ed25519 signature does not verify against registered public key.")
-        elif not issuer_ok:
-            trust_status = "key_issuer_mismatch"
-            trusted_issuer = False
-            warnings.append("Receipt issuer_id does not match the registered key owner.")
-        elif key_status == "revoked":
-            trust_status = "revoked_untrusted"
-            trusted_issuer = False
-            warnings.append(
-                "Key is revoked"
-                + (" and marked compromised" if compromised else "")
-                + "; unverified timestamps do not prove signing occurred before compromise."
-            )
-        elif key_status == "retired":
-            trust_status = "valid_retired"
-            trusted_issuer = True
-            warnings.append(
-                "Signed with a retired historical key (still trusted for prior records)."
-            )
-        else:
-            trust_status = "valid_active"
-            trusted_issuer = True
-
-        # Check corresponding operational delivery & immutable receipt records cleanly.
-        rec_row = s.execute(
-            select(receipt_records).filter_by(disaster_id=scope, delivery_id=did)
-        ).first()
-        d_row = s.execute(
-            select(delivery_records).filter_by(disaster_id=scope, delivery_id=did)
-        ).first()
-        st_row = s.execute(
-            select(delivery_states).filter_by(disaster_id=scope, delivery_id=did)
-        ).first()
-
-        if d_row is None or rec_row is None:
-            record_status: Literal[
-                "current",
-                "superseded",
-                "corrected",
-                "unknown_record",
-                "record_mismatch",
-            ] = "unknown_record"
-            evidence_status: Literal[
-                "none",
-                "submitted",
-                "needs_review",
-                "verified_evidence",
-                "rejected",
-                "unknown",
-            ] = "unknown"
-            warnings.append("No matching authoritative delivery/receipt record found in database.")
-        elif (
-            rec_row.receipt_id != rid
-            or rec_row.payload_sha256 != submitted_sha
-            or rec_row.key_id != kid
-            or rec_row.signature_b64 != item.signature_b64.rstrip("=")
-        ):
-            record_status = "record_mismatch"
-            evidence_status = st_row.evidence_status if st_row else d_row.evidence_status_at_commit
-            warnings.append("Submitted receipt fields diverge from authoritative server record.")
-        else:
-            record_status = st_row.record_status if st_row else "current"
-            evidence_status = st_row.evidence_status if st_row else d_row.evidence_status_at_commit
-            if record_status in ("superseded", "corrected"):
-                warnings.append(
-                    f"Operational delivery record status is '{record_status}'; check linked replacement record."
-                )
-
-        physical_confirmed = evidence_status == "verified_evidence"
+    if key_status == "unknown":
+        trust_status: Literal[
+            "valid_active",
+            "valid_retired",
+            "revoked_untrusted",
+            "unknown_issuer",
+            "invalid_signature",
+            "key_issuer_mismatch",
+        ] = "unknown_issuer"
+        trusted_issuer = False
+        warnings.append("Issuer key identifier is not in the trusted key registry.")
+    elif not crypto_valid:
+        trust_status = "invalid_signature"
+        trusted_issuer = False
+        warnings.append("Ed25519 signature does not verify against registered public key.")
+    elif not issuer_ok:
+        trust_status = "key_issuer_mismatch"
+        trusted_issuer = False
+        warnings.append("Receipt issuer_id does not match the registered key owner.")
+    elif key_status == "revoked":
+        trust_status = "revoked_untrusted"
+        trusted_issuer = False
         warnings.append(
-            "Server-attested Ed25519 receipt proves record integrity only, not physical handoff without independent evidence."
+            "Key is revoked"
+            + (" and marked compromised" if compromised else "")
+            + "; unverified timestamps do not prove signing occurred before compromise."
         )
-        return ReceiptVerifyResponse(
-            schema_version=1,
-            receipt_id=rec.receipt_id,
-            delivery_id=rec.delivery_id,
-            disaster_id=rec.disaster_id,
-            key_id=rec.key_id,
-            attestation_type=rec.attestation_type,
-            cryptographic_valid=crypto_valid,
-            trusted_issuer=trusted_issuer,
-            trust_status=trust_status,
-            key_status=key_status,
-            compromised=compromised,
-            record_status=record_status,
-            physical_delivery_evidence_status=evidence_status,
-            physical_delivery_confirmed=physical_confirmed,
-            warnings=warnings,
-        )
+    elif key_status == "retired":
+        trust_status = "valid_retired"
+        trusted_issuer = True
+        warnings.append("Signed with a retired historical key (still trusted for prior records).")
+    else:
+        trust_status = "valid_active"
+        trusted_issuer = True
+
+    # Check corresponding operational delivery & immutable receipt records cleanly.
+    rec_row = s.execute(
+        select(receipt_records).filter_by(disaster_id=scope, delivery_id=did)
+    ).first()
+    d_row = s.execute(
+        select(delivery_records).filter_by(disaster_id=scope, delivery_id=did)
+    ).first()
+    st_row = s.execute(
+        select(delivery_states).filter_by(disaster_id=scope, delivery_id=did)
+    ).first()
+
+    if d_row is None or rec_row is None:
+        record_status: Literal[
+            "current",
+            "superseded",
+            "corrected",
+            "unknown_record",
+            "record_mismatch",
+        ] = "unknown_record"
+        evidence_status: Literal[
+            "none",
+            "submitted",
+            "needs_review",
+            "verified_evidence",
+            "rejected",
+            "unknown",
+        ] = "unknown"
+        warnings.append("No matching authoritative delivery/receipt record found in database.")
+    elif (
+        rec_row.receipt_id != rid
+        or rec_row.payload_sha256 != submitted_sha
+        or rec_row.key_id != kid
+        or rec_row.signature_b64 != item.signature_b64.rstrip("=")
+    ):
+        record_status = "record_mismatch"
+        evidence_status = "unknown"
+        warnings.append("Submitted receipt fields diverge from authoritative server record.")
+    else:
+        record_status = st_row.record_status if st_row else "current"
+        evidence_status = st_row.evidence_status if st_row else d_row.evidence_status_at_commit
+        if record_status in ("superseded", "corrected"):
+            warnings.append(
+                f"Operational delivery record status is '{record_status}'; check linked replacement record."
+            )
+
+    physical_confirmed = (
+        record_status == "current" and trusted_issuer and evidence_status == "verified_evidence"
+    )
+    warnings.append(
+        "Server-attested Ed25519 receipt proves record integrity only, not physical handoff without independent evidence."
+    )
+    return ReceiptVerifyResponse(
+        schema_version=1,
+        receipt_id=rec.receipt_id,
+        delivery_id=rec.delivery_id,
+        disaster_id=rec.disaster_id,
+        key_id=rec.key_id,
+        attestation_type=rec.attestation_type,
+        cryptographic_valid=crypto_valid,
+        trusted_issuer=trusted_issuer,
+        trust_status=trust_status,
+        key_status=key_status,
+        compromised=compromised,
+        record_status=record_status,
+        physical_delivery_evidence_status=evidence_status,
+        physical_delivery_confirmed=physical_confirmed,
+        warnings=warnings,
+    )

@@ -12,14 +12,17 @@ from starlette.exceptions import HTTPException
 
 from backend import (
     assessments,
+    dashboard,
     delivery_routes,
     hazards_routes,
     incidents,
     inventory_routes,
+    reconciliation,
     service,
     synchronization,
 )
 from backend.config import Settings
+from backend.engine_adapter import BoundedEngineRunner
 from backend.errors import Problem, error
 from backend.http import Limits
 from backend.integrations import Probes, component
@@ -28,6 +31,7 @@ from backend.router import errors, router
 from backend.schemas import SOS, Ack, GroupChange, GroupResult, Health, PrivateStatus
 from backend.security import OptionalIdentity, Required, digest
 from backend.throttle import Limiter
+
 
 class PrototypeHealth(BaseModel, extra="forbid"):
     status: Literal["ok"]
@@ -63,12 +67,15 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         redoc_url=None,
     )
     api.include_router(router)
+    api.include_router(dashboard.router)
+    api.include_router(reconciliation.router)
     api.include_router(synchronization.router)
     api.include_router(incidents.router)
     api.include_router(assessments.router)
     api.include_router(inventory_routes.router)
     api.include_router(hazards_routes.router)
     api.include_router(delivery_routes.router)
+    api.state.engine_runner = BoundedEngineRunner(settings.engine_concurrency)
     api.state.sync_slots = BoundedSemaphore(settings.sync_concurrency)
     api.state.settings = settings
     api.state.limiter = Limiter()
@@ -127,6 +134,13 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         )
 
     @api.post(
+        "/api/sos",
+        status_code=202,
+        response_model_exclude_none=True,
+        openapi_extra={"security": [{}]},
+        responses={**errors, 200: {"model": Ack}},
+    )
+    @api.post(
         "/api/disasters/{disaster_id}/sos",
         status_code=202,
         response_model_exclude_none=True,
@@ -139,11 +153,7 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         identity: OptionalIdentity,
         request: Request,
         response: Response,
-        secret: class PrototypeHealth(BaseModel, extra="forbid"):
-    status: Literal["ok"]
-
-
-Capability = None,
+        secret: Capability = None,
         client_id: Annotated[UUID | None, Header(alias="X-Client-Id")] = None,
     ) -> Ack:
         """Submit with no account, or as the authenticated reporter. Invalid credentials never downgrade to guest."""
@@ -173,11 +183,7 @@ Capability = None,
         event_id: UUID,
         identity: OptionalIdentity,
         request: Request,
-        secret: class PrototypeHealth(BaseModel, extra="forbid"):
-    status: Literal["ok"]
-
-
-Capability = None,
+        secret: Capability = None,
         details: bool = False,
     ) -> PrivateStatus:
         validate_capability(request, identity, secret)

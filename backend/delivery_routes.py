@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api", responses=errors)
 BASE = "/disasters/{disaster_id}"
 
 
+@router.post("/deliveries")
 @router.post(BASE + "/deliveries")
 def confirm_delivery(
     disaster_id: UUID,

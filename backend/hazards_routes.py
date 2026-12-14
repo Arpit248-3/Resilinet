@@ -7,7 +7,6 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select
 
 from backend import hazards_ops, routing_ops
-from backend.engine_adapter import BoundedEngineRunner
 from backend.hazards_ops import (
     HazardDecisionRequest,
     HazardDecisionResult,
@@ -114,6 +113,7 @@ def get_road_graph(disaster_id: UUID, identity: Required, request: Request) -> d
         }
 
 
+@router.post("/api/hazards")
 @router.post(BASE + "/hazards/observations")
 def submit_hazard_observation(
     disaster_id: UUID,
@@ -130,6 +130,7 @@ def submit_hazard_observation(
     )
 
 
+@router.get("/api/hazards")
 @router.get(BASE + "/hazards")
 def list_hazards(
     disaster_id: UUID, identity: Required, request: Request
@@ -180,6 +181,7 @@ def set_assignment_route_target(
     )
 
 
+@router.post("/api/routes")
 @router.post(BASE + "/assignments/{assignment_id}/route/calculate")
 def calculate_assignment_route(
     disaster_id: UUID,
@@ -188,9 +190,7 @@ def calculate_assignment_route(
     identity: Required,
     request: Request,
 ) -> AssignmentRouteView:
-    runner = getattr(request.app.state, "engine_runner", None) or BoundedEngineRunner(
-        request.app.state.settings.engine_concurrency
-    )
+    runner = request.app.state.engine_runner
     return routing_ops.calculate_assignment_route(
         request.app.state.engine,
         request.app.state.settings,
@@ -207,9 +207,7 @@ def calculate_assignment_route(
 def recalculate_pending_routes(
     disaster_id: UUID, identity: Required, request: Request
 ) -> dict[str, Any]:
-    runner = getattr(request.app.state, "engine_runner", None) or BoundedEngineRunner(
-        request.app.state.settings.engine_concurrency
-    )
+    runner = request.app.state.engine_runner
     return routing_ops.recalculate_pending_routes(
         request.app.state.engine,
         request.app.state.settings,
@@ -220,6 +218,7 @@ def recalculate_pending_routes(
     )
 
 
+@router.get("/api/routes/{assignment_id}")
 @router.get(BASE + "/assignments/{assignment_id}/route")
 def get_assignment_route(
     disaster_id: UUID, assignment_id: UUID, identity: Required, request: Request

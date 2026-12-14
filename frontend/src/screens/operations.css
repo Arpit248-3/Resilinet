@@ -1,0 +1,74 @@
+.ops {
+  max-width: 1260px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.ops-login {
+  margin: clamp(16px, 8vh, 90px) auto;
+  width: min(440px, 100%);
+}
+.ops-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ops-grid,
+.ops-metrics {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ops-metrics {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+.ops-metrics .panel {
+  padding: 16px;
+}
+.ops-metrics strong {
+  display: block;
+  font-size: 1.9rem;
+}
+.ops small {
+  font-weight: 550;
+}
+.ops-row {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.ops-row p,
+.ops-metrics small {
+  color: var(--muted);
+}
+.ops label {
+  display: grid;
+  gap: 6px;
+}
+.ops label :is(input, select) {
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ops button {
+  white-space: normal;
+  height: auto;
+  min-height: 40px;
+}
+@media (max-width: 900px) {
+  .ops-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 670px) {
+  .ops-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ops-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

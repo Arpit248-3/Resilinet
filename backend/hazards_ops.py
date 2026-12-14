@@ -26,7 +26,6 @@ from backend.persistence.v7 import (
     road_graphs,
     road_nodes,
     route_recalculation_jobs,
-    route_records,
 )
 from backend.requests import Command
 from backend.schemas import V1, AwareDatetime, ClientTime, Model
@@ -242,8 +241,6 @@ def invalidate_affected_routes(
     s,
     scope: str,
     *,
-    changed_road_ids: set[str],
-    changed_zone_ids: set[str],
     graph_version: int,
     hazard_version: int,
     trigger_kind: Literal["hazard_changed", "graph_changed"],
@@ -256,48 +253,15 @@ def invalidate_affected_routes(
         .filter_by(disaster_id=scope)
         .order_by(assignment_route_states.c.assignment_id)
     ).all()
-    node_zone_map = {
-        r.node_id: r.zone_id
-        for r in s.execute(
-            select(road_nodes.c.node_id, road_nodes.c.zone_id).filter_by(disaster_id=scope)
-        ).all()
-    }
-    edge_zone_map = {
-        e.road_id: (node_zone_map.get(e.source_node_id), node_zone_map.get(e.destination_node_id))
-        for e in s.execute(select(road_edges).filter_by(disaster_id=scope)).all()
-    }
-
-    affected_aids: list[str] = []
-    for rs in route_states:
-        if trigger_kind == "graph_changed":
-            affected_aids.append(rs.assignment_id)
-            continue
-        hit = False
-        if rs.current_route_id:
-            rec = s.execute(
-                select(route_records).filter_by(disaster_id=scope, route_id=rs.current_route_id)
-            ).first()
-            if rec:
-                used_roads = set(json.loads(rec.road_ids_json))
-                if used_roads & changed_road_ids:
-                    hit = True
-                elif changed_zone_ids and any(
-                    (edge_zone_map.get(rid, (None, None))[0] in changed_zone_ids)
-                    or (edge_zone_map.get(rid, (None, None))[1] in changed_zone_ids)
-                    for rid in used_roads
-                ):
-                    hit = True
-        if not hit and changed_zone_ids:
-            if (
-                node_zone_map.get(rs.from_node_id) in changed_zone_ids
-                or node_zone_map.get(rs.to_node_id) in changed_zone_ids
-            ):
-                hit = True
-        if hit:
-            affected_aids.append(rs.assignment_id)
-
-    for aid in affected_aids:
-        rs = next(r for r in route_states if r.assignment_id == aid)
+    # Dispatch uses disaster-wide revisions. A closure may change an alternative
+    # and clearance can restore a route whose previous road list was empty.
+    affected = [
+        r
+        for r in route_states
+        if r.graph_version != graph_version or r.hazard_version != hazard_version
+    ]
+    for rs in affected:
+        aid = rs.assignment_id
         s.execute(
             update(assignment_route_states)
             .filter_by(disaster_id=scope, assignment_id=aid)
@@ -322,7 +286,7 @@ def invalidate_affected_routes(
                 created_at=at,
             )
         )
-    return len(affected_aids)
+    return len(affected)
 
 
 def upsert_road_node(
@@ -391,8 +355,6 @@ def upsert_road_node(
         invalidate_affected_routes(
             s,
             sc,
-            changed_road_ids=set(),
-            changed_zone_ids={zid} if zid else set(),
             graph_version=new_gv,
             hazard_version=graph.hazard_version,
             trigger_kind="graph_changed",
@@ -482,8 +444,6 @@ def upsert_road_edge(
         invalidate_affected_routes(
             s,
             sc,
-            changed_road_ids={rid},
-            changed_zone_ids=set(),
             graph_version=new_gv,
             hazard_version=graph.hazard_version,
             trigger_kind="graph_changed",
@@ -818,30 +778,22 @@ def submit_hazard_observation(
             )
         )
 
-        # Bump disaster hazard_version and invalidate routes if restriction tightened/started.
+        # Dispatch and route views share the same disaster-wide version.
         new_hv = graph.hazard_version + 1
         s.execute(
             update(road_graphs)
             .filter_by(disaster_id=scope, graph_id=scope)
             .values(hazard_version=new_hv, updated_at=at)
         )
-        if new_state in (
-            "temporarily_restricted",
-            "confirmed_blocked",
-            "confirmed_restricted",
-            "under_review",
-        ):
-            invalidated = invalidate_affected_routes(
-                s,
-                scope,
-                changed_road_ids={rid} if rid else set(),
-                changed_zone_ids={zid} if (zid and not rid) else set(),
-                graph_version=graph.graph_version,
-                hazard_version=new_hv,
-                trigger_kind="hazard_changed",
-                reason_code="HAZARD_UPDATED",
-                at=at,
-            )
+        invalidated = invalidate_affected_routes(
+            s,
+            scope,
+            graph_version=graph.graph_version,
+            hazard_version=new_hv,
+            trigger_kind="hazard_changed",
+            reason_code="HAZARD_UPDATED",
+            at=at,
+        )
         trace(s, scope, "hazard.observed", ev_id, correlation, actor.user)
         return HazardObservationResult(
             schema_version=1,
@@ -992,8 +944,6 @@ def decide_hazard(
         inv = invalidate_affected_routes(
             s,
             scope,
-            changed_road_ids={hz.road_id} if hz.road_id else set(),
-            changed_zone_ids={hz.zone_id} if (hz.zone_id and not hz.road_id) else set(),
             graph_version=graph.graph_version,
             hazard_version=new_hv,
             trigger_kind="hazard_changed",
@@ -1032,8 +982,6 @@ def expire_stale_hazards(engine, scope: str, identity, correlation: UUID) -> dic
         at = stamp(at_dt)
         rows = s.execute(select(authoritative_hazards).filter_by(disaster_id=scope)).all()
         expired_ids: list[str] = []
-        changed_roads: set[str] = set()
-        changed_zones: set[str] = set()
         for hz in rows:
             if not is_hazard_stale(hz, at_dt):
                 continue
@@ -1067,10 +1015,6 @@ def expire_stale_hazards(engine, scope: str, identity, correlation: UUID) -> dic
                     )
                 )
                 expired_ids.append(hz.hazard_id)
-                if hz.road_id:
-                    changed_roads.add(hz.road_id)
-                elif hz.zone_id:
-                    changed_zones.add(hz.zone_id)
         if expired_ids:
             graph = s.execute(
                 select(road_graphs).filter_by(disaster_id=scope, graph_id=scope)
@@ -1085,8 +1029,6 @@ def expire_stale_hazards(engine, scope: str, identity, correlation: UUID) -> dic
                 invalidate_affected_routes(
                     s,
                     scope,
-                    changed_road_ids=changed_roads,
-                    changed_zone_ids=changed_zones,
                     graph_version=graph.graph_version,
                     hazard_version=new_hv,
                     trigger_kind="hazard_changed",

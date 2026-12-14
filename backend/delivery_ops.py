@@ -710,15 +710,22 @@ def confirm_observed_delivery(
         existing = s.execute(
             select(delivery_records).filter_by(disaster_id=scope, event_id=ev_id)
         ).first()
-        if existing:
-            prior_cmd = s.execute(
-                select(commands).filter_by(disaster_id=scope, request_id=req_id)
-            ).first()
-            if prior_cmd and (
-                prior_cmd.user_id,
-                prior_cmd.entity_id,
-                prior_cmd.action,
-            ) == (actor.user, ev_id, "delivery.confirm_observed"):
+        prior_cmd = s.execute(
+            select(commands).filter_by(disaster_id=scope, request_id=req_id)
+        ).first()
+        fingerprint = hashlib.sha256(canonical_json(item.model_dump(mode="json"))).hexdigest()
+        if existing or prior_cmd:
+            if (
+                existing
+                and prior_cmd
+                and (
+                    prior_cmd.user_id,
+                    prior_cmd.entity_id,
+                    prior_cmd.action,
+                    prior_cmd.fingerprint,
+                )
+                == (actor.user, ev_id, "delivery.confirm_observed", fingerprint)
+            ):
                 return _delivery_detail_tx(s, scope, existing.delivery_id, dup=True)
             raise Problem(409, "conflict")
 
@@ -845,9 +852,7 @@ def confirm_observed_delivery(
                 user_id=actor.user,
                 entity_id=ev_id,
                 action="delivery.confirm_observed",
-                fingerprint=hashlib.sha256(
-                    canonical_json(item.model_dump(mode="json"))
-                ).hexdigest(),
+                fingerprint=fingerprint,
                 result_json=view.model_dump_json(),
             )
         )

@@ -724,6 +724,8 @@ def test_reversible_grouping_invalidates_plans_and_preserves_dispatched_tasks(
 def test_correlated_reports_and_propose_to_approve_compatibility(client, engine, settings, item):
     zone_id, wh_id, res_id, _ = _setup_zone_and_stock(engine)
     inc_id = uid()
+    # Keep both observations within the twelve-hour freshness window on any run date.
+    item = {**item, "captured_at": stamp(now())}
     # Two reports from the SAME author -> correlated, not two independent sources.
     r1 = {**item, "event_id": uid(), "text": "10 people need water.", "affected_people": 10}
     r2 = {**item, "event_id": uid(), "text": "10 people still need water.", "affected_people": 10}

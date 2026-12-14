@@ -204,7 +204,7 @@ def _amounts(details: SosDetails) -> dict[tuple[str, str], int]:
 def compare_reports(a: Observation, b: Observation, *, as_of: datetime) -> ReportComparison:
     """Find candidates within one supplied incident, never merge or discard reports."""
     ages = [_age(row.observed_at, as_of) for row in (a, b)]
-    stale = tuple(sorted({row.id for row, age in zip((a, b), ages) if age >= STALE_AFTER}))
+    stale = tuple(sorted({row.id for row, age in zip((a, b), ages, strict=True) if age >= STALE_AFTER}))
     elapsed = abs(a.observed_at - b.observed_at)
     distance = _distance(a.coordinates, b.coordinates) if a.coordinates and b.coordinates else None
     same_village = a.village_id == b.village_id if a.village_id and b.village_id else None

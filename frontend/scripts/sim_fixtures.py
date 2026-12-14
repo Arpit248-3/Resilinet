@@ -6,11 +6,10 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from decision_engine.allocation import available_stock, plan_allocations
+from decision_engine.allocation import plan_allocations
 from decision_engine.experiments import _PROFILES, compare, prepare
 from decision_engine.orchestrator import build_operational_briefing
 from decision_engine.priority import PriorityCase, PriorityContext, assess_priority
-from decision_engine.routing import plan_route
 from decision_engine.silent_zones import ZoneObservation, assess_zone
 from decision_engine.simulation import FloodSimulation
 from intelligence import fuse_evidence, review_sos

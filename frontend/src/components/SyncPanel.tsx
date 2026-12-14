@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { CloudUpload, RefreshCw, Wifi, WifiOff } from 'lucide-react'
+import { disaster,guestStatus } from '@/api/operational'
 import { demo } from '@/api/client'
 import { SyncError } from '@/api/sync'
 import { directory, includeLegacy, type Entry } from '@/outbox'
@@ -92,6 +93,7 @@ export function Account({sync}:{sync:CitizenSync}){
 
 function RecordRow({row,readable}:{row:Entry;readable:boolean}){
   const [error,setError]=useState(false)
+  const [status,setStatus]=useState('')
   const received=row.state==='acknowledged'
   const place=directory.find(v=>v.id===row.event.payload.village_id)?.name
   return <details className="record">
@@ -114,10 +116,12 @@ function RecordRow({row,readable}:{row:Entry;readable:boolean}){
         {error&&<p role="alert">Could not update local storage.</p>}
       </>}
       {row.state==='queued'&&!row.local_only&&!row.error_code&&<p className="muted">Stored safely on this device — waiting for a connection to send.</p>}
-      {row.committed_at&&<p>{demo?'Test server':'Server'} receipt · {row.receipt==='replayed'?'Original commit confirmed':'Committed'} · {row.committed_at}</p>}
+      {row.committed_at&&<p>{demo&&!disaster?'Test server':'Server'} receipt · {row.receipt==='replayed'?'Original commit confirmed':'Committed'} · {row.committed_at}</p>}
       {row.state==='needs_review'&&<p className="amber">Awaiting review · No automatic retries.</p>}
       {row.error_code&&row.state!=='sending'&&<p>{failure[row.error_code]}</p>}
       {row.next_attempt_at&&<p>Next automatic retry when online · {new Date(row.next_attempt_at).toLocaleTimeString()} or later</p>}
+      {disaster&&received&&<><Button variant="outline" onClick={()=>void guestStatus(row).then(setStatus).catch(()=>setStatus('Unavailable'))}>Check private status</Button>
+        {status&&<small role="status">Report status · {status}</small>}</>}
       <small>Report ID · {row.event_id}</small>
     </div>
   </details>

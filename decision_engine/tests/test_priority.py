@@ -7,7 +7,11 @@ from uuid import UUID
 import pytest
 
 from decision_engine import (
-    IncompletePriority, Phase2Engine, PriorityCase, PriorityContext, assess_priority,
+    IncompletePriority,
+    Phase2Engine,
+    PriorityCase,
+    PriorityContext,
+    assess_priority,
 )
 from decision_engine.interfaces import Priority, PriorityInput, PriorityScorer, VillageSnapshot
 

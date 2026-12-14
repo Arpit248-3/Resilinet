@@ -4,7 +4,11 @@ from uuid import UUID
 import pytest
 
 from decision_engine.allocation import (
-    Constraints, RequestInfo, available_stock, outstanding_demand, plan_allocations,
+    Constraints,
+    RequestInfo,
+    available_stock,
+    outstanding_demand,
+    plan_allocations,
     recommend_allocations,
 )
 from decision_engine.interfaces import Allocation, Demand, Priority, Stock

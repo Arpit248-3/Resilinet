@@ -470,11 +470,12 @@ def test_offline_expired_auth_reassignment_and_observation_confirmation(client, 
             ).status_code
             == 200
         )
+        confirmation_id = uid()
         conf = api.post(
             f"{BASE}/delivery-observations/{obs_event['event_id']}/confirm",
             json={
                 "schema_version": 1,
-                "request_id": uid(),
+                "request_id": confirmation_id,
                 "expected_assignment_version": 4,
                 "reconcile_assignment_change": True,
                 "reason": "Volunteer handed off prior to offline sync",
@@ -483,6 +484,20 @@ def test_offline_expired_auth_reassignment_and_observation_confirmation(client, 
         )
         assert conf.status_code == 200, conf.text
         cbody = conf.json()
+        assert (
+            api.post(
+                f"{BASE}/delivery-observations/{obs_event['event_id']}/confirm",
+                json={
+                    "schema_version": 1,
+                    "request_id": confirmation_id,
+                    "expected_assignment_version": 4,
+                    "reconcile_assignment_change": True,
+                    "reason": "Changed offline claim",
+                },
+                headers=te["auth"]["coord"],
+            ).status_code
+            == 409
+        )
         assert cbody["requires_reconciliation"] is True
         assert cbody["evidence_status"] == "verified_evidence"
         assert cbody["physical_delivery_confirmed"] is True
@@ -668,6 +683,9 @@ def test_receipt_verification_tampering_attackers_pii_rotation_revocation_and_re
             {**base_r, "items": [{**base_r["items"][0], "unit": "mL"}]},
             {**base_r, "key_id": uid()},
             {**base_r, "issuer_id": "forged-issuer"},
+            {**base_r, "delivery_id": uid()},
+            {**base_r, "issued_at": "2001-01-01T00:00:00Z"},
+            {**base_r, "items": [{**base_r["items"][0], "resource_id": uid()}]},
         ]
         for bad_r in tamper_cases:
             bad_v = api.post(
@@ -675,6 +693,8 @@ def test_receipt_verification_tampering_attackers_pii_rotation_revocation_and_re
                 json={"schema_version": 1, "receipt": bad_r, "signature_b64": sig},
             ).json()
             assert bad_v["cryptographic_valid"] is False and bad_v["trusted_issuer"] is False
+            assert bad_v["physical_delivery_evidence_status"] == "unknown"
+            assert bad_v["physical_delivery_confirmed"] is False
 
         # Attacker-generated Ed25519 keypair + mathematically valid signature NEVER passes trusted verification!
         attacker_priv = Ed25519PrivateKey.generate()

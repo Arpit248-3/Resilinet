@@ -1,6 +1,6 @@
 """Tests for previously unseen arbitrary SOS texts and new field evidence observations (Stage 2A/2B)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from intelligence import fuse_evidence, review_sos
@@ -41,7 +41,7 @@ def test_unseen_sos_partial_typos_and_uncertain_headcount():
 
 
 def test_new_field_evidence_preserves_conflicts_and_correlation():
-    now = datetime(2026, 12, 14, 11, 30, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 14, 11, 30, tzinfo=UTC)
     signals = (
         EvidenceSignal(uuid4(), "citizen", now - timedelta(minutes=15), "tower-south", True),
         EvidenceSignal(uuid4(), "citizen", now - timedelta(minutes=10), "tower-south", True),
