@@ -1,0 +1,1067 @@
+openapi: "3.1.0"
+info:
+  title: "ResiliNet Integration Contract"
+  version: "0.1.0"
+  description: "Design contract. The scaffold serves health only. All times use RFC 3339 UTC. Protected operations also require incident or record scope. See docs/DATA_MODEL.md for canonical signing and state invariants."
+servers: [{"url":"http://127.0.0.1:8000"}]
+paths:
+  "/api/v1/health":
+    get:
+      operationId: "getHealth"
+      description: "Process liveness."
+      security: []
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Health"}
+              example:
+                status: "ok"
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/auth/token":
+    post:
+      operationId: "createToken"
+      description: >-
+        Exchange credentials for a short-lived bearer token. Use the returned
+        actor_id and incident_id to partition pending device events. The server
+        derives scope from the verified principal. Credentials are illustrative.
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: {"$ref":"#/components/schemas/Login"}
+            example:
+              username: "demo-coordinator"
+              password: "example-only"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Token"}
+              example:
+                access_token: "illustrative-token"
+                token_type: "bearer"
+                expires_in: 900
+                role: "coordinator"
+                actor_id: "00000000-0000-4000-8000-000000000503"
+                incident_id: "00000000-0000-4000-8000-000000000500"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/sync/events":
+    post:
+      operationId: "syncEvents"
+      description: >-
+        Validate the full envelope and unique event IDs before any writes. Return
+        422 for repeated IDs even when the payloads differ. Process
+        events in order in separate transactions. Each event_id is also the new
+        record ID. Citizens create their own reports, responders submit road
+        updates or assigned deliveries, coordinators submit reports or road updates.
+        Scope and role failures within an admitted batch yield rejected. Reuse
+        with a different actor or event body yields conflict. Exact retries return
+        replayed with the original commit time. Match one ack per event_id.
+        See docs/DATA_MODEL.md for digest, ordering and proof rules.
+      security: [{"bearerAuth":[]}]
+      x-roles: ["citizen","responder","coordinator"]
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: {"$ref":"#/components/schemas/SyncBatch"}
+            examples:
+              report:
+                value:
+                  events: [{"event_id":"00000000-0000-4000-8000-000000000101","schema_version":1,"kind":"report.created","observed_at":"2026-12-14T09:00:00Z","payload":{"village_id":"00000000-0000-4000-8000-000000000001","text":"Four people trapped on a roof. Water is rising.","locale":"en-IN"}}]
+              road:
+                value:
+                  events:
+                    - event_id: "00000000-0000-4000-8000-000000000301"
+                      schema_version: 1
+                      kind: "road.status_reported"
+                      observed_at: "2026-12-14T09:00:00Z"
+                      payload:
+                        road_id: "00000000-0000-4000-8000-000000000201"
+                        blocked: true
+                        reason: "Synthetic field observation"
+              delivery:
+                summary: "Signed for responder 502 and the example reservation"
+                value:
+                  events:
+                    - event_id: "00000000-0000-4000-8000-000000000701"
+                      schema_version: 1
+                      kind: "delivery.recorded"
+                      observed_at: "2026-12-14T09:30:00Z"
+                      payload:
+                        reservation_id: "00000000-0000-4000-8000-000000000401"
+                        key_id: "00000000-0000-4000-8000-000000000601"
+                        signature: "1PGMZAE4j410I9Xnl2nUpQAvmRXmyHxjn_pWYm50w4U0suAJCIilbgmaIrqQx0-zx9s0LtsVCPi0P_TDa4UZDw"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/SyncResult"}
+              example:
+                acks: [{"event_id":"00000000-0000-4000-8000-000000000101","status":"replayed","committed_at":"2026-12-14T09:00:00Z","error":null}]
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/reports/{id}":
+    get:
+      operationId: "getReport"
+      description: "Citizen reads only their own report; other readers require incident scope."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["citizen","responder","coordinator","auditor"]
+      parameters: [{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Uuid"}}]
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Report"}
+              example:
+                id: "00000000-0000-4000-8000-000000000101"
+                village_id: "00000000-0000-4000-8000-000000000001"
+                text: "Four people trapped on a roof. Water is rising."
+                locale: "en-IN"
+                observed_at: "2026-12-14T09:00:00Z"
+                status: "received"
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/reports/{id}/triage":
+    patch:
+      operationId: "triageReport"
+      description: "Human transition received → triaged → resolved. Same target is a no-op; skipped and backwards transitions conflict."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["coordinator"]
+      parameters: [{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Uuid"}}]
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: {"$ref":"#/components/schemas/Triage"}
+            example:
+              status: "triaged"
+              reason: "Coordinator reviewed field evidence"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Report"}
+              example:
+                id: "00000000-0000-4000-8000-000000000101"
+                village_id: "00000000-0000-4000-8000-000000000001"
+                text: "Four people trapped on a roof. Water is rising."
+                locale: "en-IN"
+                observed_at: "2026-12-14T09:00:00Z"
+                status: "triaged"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/incident/snapshot":
+    get:
+      operationId: "getIncidentSnapshot"
+      description: >-
+        Scoped incident view. Include depot and shelter arrays so road endpoints
+        and inventory can be resolved. Return empty advisory arrays when analysis
+        is unavailable. The response example illustrates a single-village incident.
+      security: [{"bearerAuth":[]}]
+      x-roles: ["coordinator","auditor"]
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/IncidentSnapshot"}
+              example:
+                as_of: "2026-12-14T09:00:00Z"
+                villages:
+                  - id: "00000000-0000-4000-8000-000000000002"
+                    name: "Reed Crossing"
+                    population_estimate: 450
+                    hazard_severity: 0.95
+                    connectivity_estimate: 0.05
+                    location: {latitude: 12.92, longitude: 77.53}
+                reports: []
+                inventory: []
+                roads: []
+                depots: []
+                shelters: []
+                assessments: []
+                potential_silent_zones:
+                  - village_id: "00000000-0000-4000-8000-000000000002"
+                    reasons: ["Synthetic example of a village without reports"]
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/allocations/recommendations":
+    get:
+      operationId: "recommendAllocations"
+      description: "Advisory allocations from current demand and available inventory; no stock mutation."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["coordinator"]
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Allocations"}
+              example:
+                as_of: "2026-12-14T09:00:00Z"
+                suggestions: [{"village_id":"00000000-0000-4000-8000-000000000001","sku":"water_pack","quantity":5,"reasons":["Synthetic example"]}]
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/inventory/reservations":
+    get:
+      operationId: "listActiveReservations"
+      description: "Return only reserved rows. Responders see their own assignments. Coordinators see all in the incident."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["responder","coordinator"]
+      responses:
+        "200":
+          description: "Active reservations"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  $ref: "#/components/schemas/Reservation"
+                  properties:
+                    status: {const: "reserved"}
+              example: []
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "503": {"$ref":"#/components/responses/Error503"}
+    post:
+      operationId: "reserveInventory"
+      description: >-
+        Human approval reserves current stock transactionally. Optionally assign a
+        scoped responder at creation. An unassigned hold must be released and
+        replaced to dispatch it. Exact retry by the same actor returns the current
+        reservation with 200. Changed payload or insufficient stock gives 409.
+      security: [{"bearerAuth":[]}]
+      x-roles: ["coordinator"]
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: {"$ref":"#/components/schemas/ReservationInput"}
+            example:
+              id: "00000000-0000-4000-8000-000000000401"
+              responder_id: "00000000-0000-4000-8000-000000000502"
+              depot_id: "00000000-0000-4000-8000-000000000006"
+              village_id: "00000000-0000-4000-8000-000000000001"
+              sku: "water_pack"
+              quantity: 5
+              reason: "Coordinator approved a five-pack dispatch"
+      responses:
+        "200":
+          description: "Existing reservation for exact retry"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Reservation"}
+              example:
+                id: "00000000-0000-4000-8000-000000000401"
+                responder_id: "00000000-0000-4000-8000-000000000502"
+                depot_id: "00000000-0000-4000-8000-000000000006"
+                village_id: "00000000-0000-4000-8000-000000000001"
+                sku: "water_pack"
+                quantity: 5
+                reason: "Coordinator approved a five-pack dispatch"
+                status: "reserved"
+        "201":
+          description: "Created"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Reservation"}
+              example:
+                id: "00000000-0000-4000-8000-000000000401"
+                responder_id: "00000000-0000-4000-8000-000000000502"
+                depot_id: "00000000-0000-4000-8000-000000000006"
+                village_id: "00000000-0000-4000-8000-000000000001"
+                sku: "water_pack"
+                quantity: 5
+                reason: "Coordinator approved a five-pack dispatch"
+                status: "reserved"
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/inventory/reservations/{id}/release":
+    post:
+      operationId: "releaseInventory"
+      description: "Release reserved stock. Repeated release returns 200; fulfilled cannot be released."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["coordinator"]
+      parameters: [{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Uuid"}}]
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Reservation"}
+              example:
+                id: "00000000-0000-4000-8000-000000000401"
+                responder_id: "00000000-0000-4000-8000-000000000502"
+                depot_id: "00000000-0000-4000-8000-000000000006"
+                village_id: "00000000-0000-4000-8000-000000000001"
+                sku: "water_pack"
+                quantity: 5
+                reason: "Coordinator approved a five-pack dispatch"
+                status: "released"
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "409": {"$ref":"#/components/responses/Error409"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/routes/calculate":
+    post:
+      operationId: "calculateRoute"
+      description: "Recommend a route from current road snapshot. Unknown nodes return 404; disconnected nodes return unreachable with null distance and empty road_ids."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["responder","coordinator"]
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema: {"$ref":"#/components/schemas/RouteInput"}
+            example:
+              from_node_id: "00000000-0000-4000-8000-000000000006"
+              to_node_id: "00000000-0000-4000-8000-000000000001"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Route"}
+              example:
+                status: "found"
+                as_of: "2026-12-14T09:00:00Z"
+                road_ids: ["00000000-0000-4000-8000-000000000202","00000000-0000-4000-8000-000000000203"]
+                distance_m: 2500
+                reasons: ["Direct road reported blocked"]
+        "400": {"$ref":"#/components/responses/Error400"}
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/deliveries/{id}":
+    get:
+      operationId: "getDelivery"
+      description: "Return previously verified proof to assigned responder or authorized coordinator/auditor."
+      security: [{"bearerAuth":[]}]
+      x-roles: ["responder","coordinator","auditor"]
+      parameters: [{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Uuid"}}]
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/Delivery"}
+              example:
+                id: "00000000-0000-4000-8000-000000000701"
+                issuer_id: "00000000-0000-4000-8000-000000000502"
+                observed_at: "2026-12-14T09:30:00Z"
+                reservation_id: "00000000-0000-4000-8000-000000000401"
+                key_id: "00000000-0000-4000-8000-000000000601"
+                signature: "1PGMZAE4j410I9Xnl2nUpQAvmRXmyHxjn_pWYm50w4U0suAJCIilbgmaIrqQx0-zx9s0LtsVCPi0P_TDa4UZDw"
+                verification_status: "verified"
+        "401": {"$ref":"#/components/responses/Error401"}
+        "403": {"$ref":"#/components/responses/Error403"}
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+  "/api/v1/signing-keys/{id}":
+    get:
+      operationId: "getSigningKey"
+      description: "Public key for local QR verification. Trust and cache freshness must be evaluated separately from the signature."
+      security: []
+      parameters: [{"name":"id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Uuid"}}]
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema: {"$ref":"#/components/schemas/SigningKey"}
+              example:
+                id: "00000000-0000-4000-8000-000000000601"
+                issuer_id: "00000000-0000-4000-8000-000000000502"
+                algorithm: "Ed25519"
+                public_key: "R6uIjYcFCxRAWGJ0NzDy98sapPB-Pakb0s-9yrhKYNE"
+                revoked_at: null
+        "404": {"$ref":"#/components/responses/Error404"}
+        "422": {"$ref":"#/components/responses/Error422"}
+        "503": {"$ref":"#/components/responses/Error503"}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+  schemas:
+    Uuid:
+      type: "string"
+      format: "uuid"
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    Timestamp:
+      type: "string"
+      format: "date-time"
+      description: "UTC with a trailing Z. Preserve the original precision for signature verification and retries."
+      pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(\.\d{1,6})?Z$'
+    Ratio:
+      type: "number"
+      minimum: 0
+      maximum: 1
+    Health:
+      type: "object"
+      additionalProperties: false
+      required: ["status"]
+      properties:
+        status:
+          type: "string"
+          enum: ["ok"]
+    Error:
+      type: "object"
+      additionalProperties: false
+      required: ["code","message","request_id","details"]
+      properties:
+        code:
+          type: "string"
+        message:
+          type: "string"
+        request_id: {"$ref":"#/components/schemas/Uuid"}
+        details:
+          type: "array"
+          items:
+            type: "object"
+            additionalProperties: false
+            required: ["field","message"]
+            properties:
+              field:
+                type: "string"
+              message:
+                type: "string"
+    Login:
+      type: "object"
+      additionalProperties: false
+      required: ["username","password"]
+      properties:
+        username:
+          type: "string"
+          minLength: 1
+        password:
+          type: "string"
+          minLength: 1
+          writeOnly: true
+    Token:
+      type: "object"
+      additionalProperties: false
+      required: ["access_token","token_type","expires_in","role","actor_id","incident_id"]
+      properties:
+        actor_id: {"$ref":"#/components/schemas/Uuid"}
+        incident_id: {"$ref":"#/components/schemas/Uuid"}
+        access_token:
+          type: "string"
+          minLength: 1
+        token_type:
+          type: "string"
+          enum: ["bearer"]
+        expires_in:
+          type: "integer"
+          minimum: 1
+        role:
+          type: "string"
+          enum: ["citizen","responder","coordinator","auditor"]
+    ReportInput:
+      type: "object"
+      additionalProperties: false
+      required: ["village_id","text","locale"]
+      properties:
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        text:
+          type: "string"
+          minLength: 1
+          maxLength: 4000
+        locale:
+          type: "string"
+          minLength: 2
+          maxLength: 35
+    Report:
+      type: "object"
+      additionalProperties: false
+      required: ["id","village_id","text","locale","observed_at","status"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        text:
+          type: "string"
+          minLength: 1
+          maxLength: 4000
+        locale:
+          type: "string"
+          minLength: 2
+          maxLength: 35
+        observed_at: {"$ref":"#/components/schemas/Timestamp"}
+        status:
+          type: "string"
+          enum: ["received","triaged","resolved"]
+    ClosureInput:
+      type: "object"
+      additionalProperties: false
+      required: ["road_id","blocked","reason"]
+      properties:
+        road_id: {"$ref":"#/components/schemas/Uuid"}
+        blocked:
+          type: "boolean"
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 500
+    DeliveryProof:
+      type: "object"
+      additionalProperties: false
+      required: ["reservation_id","key_id","signature"]
+      properties:
+        reservation_id: {"$ref":"#/components/schemas/Uuid"}
+        key_id: {"$ref":"#/components/schemas/Uuid"}
+        signature:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{86}$"
+          description: "Unpadded base64url Ed25519 signature over the canonical delivery envelope."
+    SyncEvent:
+      oneOf: [{"$ref":"#/components/schemas/ReportEvent"},{"$ref":"#/components/schemas/RoadEvent"},{"$ref":"#/components/schemas/DeliveryEvent"}]
+    SyncBatch:
+      type: "object"
+      additionalProperties: false
+      required: ["events"]
+      properties:
+        events:
+          type: "array"
+          items: {"$ref":"#/components/schemas/SyncEvent"}
+          description: "Check distinct event_id values separately from whole-object uniqueness. See validate_event_ids in contracts/events.py."
+          uniqueItems: true
+          minItems: 1
+          maxItems: 50
+    SyncAck:
+      type: "object"
+      additionalProperties: false
+      required: ["event_id","status","committed_at","error"]
+      oneOf:
+        - properties:
+            status: {enum: ["committed","replayed"]}
+            committed_at: {"$ref":"#/components/schemas/Timestamp"}
+            error: {type: "null"}
+        - properties:
+            status: {const: "conflict"}
+            committed_at: {type: "null"}
+            error:
+              type: "object"
+              properties:
+                code: {const: "state_conflict"}
+        - properties:
+            status: {const: "rejected"}
+            committed_at: {type: "null"}
+            error:
+              type: "object"
+              properties:
+                code: {enum: ["forbidden","not_found","validation_error"]}
+      properties:
+        event_id: {"$ref":"#/components/schemas/Uuid"}
+        status:
+          type: "string"
+          enum: ["committed","replayed","rejected","conflict"]
+        committed_at:
+          anyOf: [{"$ref":"#/components/schemas/Timestamp"},{"type":"null"}]
+        error:
+          anyOf: [{"$ref":"#/components/schemas/Error"},{"type":"null"}]
+    SyncResult:
+      type: "object"
+      additionalProperties: false
+      required: ["acks"]
+      properties:
+        acks:
+          type: "array"
+          description: "Exactly one ack per submitted ID, matched by event_id regardless of order."
+          uniqueItems: true
+          minItems: 1
+          maxItems: 50
+          items: {"$ref":"#/components/schemas/SyncAck"}
+    Location:
+      type: "object"
+      additionalProperties: false
+      required: ["latitude","longitude"]
+      properties:
+        latitude:
+          type: "number"
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: "number"
+          minimum: -180
+          maximum: 180
+    Village:
+      type: "object"
+      additionalProperties: false
+      required: ["id","name","population_estimate","hazard_severity","connectivity_estimate","location"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        name:
+          type: "string"
+        population_estimate:
+          type: "integer"
+          minimum: 1
+        hazard_severity: {"$ref":"#/components/schemas/Ratio"}
+        connectivity_estimate: {"$ref":"#/components/schemas/Ratio"}
+        location: {"$ref":"#/components/schemas/Location"}
+    Inventory:
+      type: "object"
+      additionalProperties: false
+      required: ["depot_id","sku","on_hand","reserved"]
+      properties:
+        depot_id: {"$ref":"#/components/schemas/Uuid"}
+        sku:
+          type: "string"
+          minLength: 1
+        on_hand:
+          type: "integer"
+          minimum: 0
+        reserved:
+          type: "integer"
+          minimum: 0
+    Road:
+      type: "object"
+      additionalProperties: false
+      required: ["id","source_node_id","destination_node_id","distance_m","hazard_severity","blocked"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        source_node_id: {"$ref":"#/components/schemas/Uuid"}
+        destination_node_id: {"$ref":"#/components/schemas/Uuid"}
+        distance_m:
+          type: "integer"
+          minimum: 1
+        hazard_severity: {"$ref":"#/components/schemas/Ratio"}
+        blocked:
+          type: "boolean"
+    BlockageReport:
+      type: "object"
+      additionalProperties: false
+      required: ["id","road_id","observed_at","source"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        road_id: {"$ref":"#/components/schemas/Uuid"}
+        observed_at: {"$ref":"#/components/schemas/Timestamp"}
+        source:
+          type: "string"
+          enum: ["field_team"]
+    Depot:
+      type: "object"
+      additionalProperties: false
+      required: ["id","name","location"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        name:
+          type: "string"
+        location: {"$ref":"#/components/schemas/Location"}
+    Shelter:
+      type: "object"
+      additionalProperties: false
+      required: ["id","name","location","capacity"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        name:
+          type: "string"
+        location: {"$ref":"#/components/schemas/Location"}
+        capacity:
+          type: "integer"
+          minimum: 1
+    FloodScenario:
+      type: "object"
+      additionalProperties: false
+      required: ["version","as_of","villages","reports","potential_silent_zone_ids","inventory","depot","shelter","roads","blockage_reports"]
+      properties:
+        version:
+          type: "string"
+          enum: ["flood-v1"]
+        as_of: {"$ref":"#/components/schemas/Timestamp"}
+        villages:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Village"}
+          minItems: 5
+          maxItems: 5
+        reports:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Report"}
+        potential_silent_zone_ids:
+          type: "array"
+          uniqueItems: true
+          items: {"$ref":"#/components/schemas/Uuid"}
+        inventory:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Inventory"}
+        depot: {"$ref":"#/components/schemas/Depot"}
+        shelter: {"$ref":"#/components/schemas/Shelter"}
+        roads:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Road"}
+        blockage_reports:
+          type: "array"
+          items: {"$ref":"#/components/schemas/BlockageReport"}
+    Assessment:
+      type: "object"
+      additionalProperties: false
+      required: ["algorithm_version","as_of","evidence_confidence","evidence_reasons","need_priority","priority_reasons"]
+      properties:
+        algorithm_version:
+          type: "string"
+        as_of: {"$ref":"#/components/schemas/Timestamp"}
+        evidence_confidence: {"$ref":"#/components/schemas/Ratio"}
+        evidence_reasons:
+          type: "array"
+          items:
+            type: "string"
+        need_priority: {"$ref":"#/components/schemas/Ratio"}
+        priority_reasons:
+          type: "array"
+          items:
+            type: "string"
+    VillageAssessment:
+      type: "object"
+      additionalProperties: false
+      required: ["village_id","assessment"]
+      properties:
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        assessment: {"$ref":"#/components/schemas/Assessment"}
+    SilentZone:
+      type: "object"
+      additionalProperties: false
+      required: ["village_id","reasons"]
+      properties:
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        reasons:
+          type: "array"
+          items:
+            type: "string"
+    IncidentSnapshot:
+      type: "object"
+      additionalProperties: false
+      required: ["as_of","villages","depots","shelters","reports","inventory","roads","assessments","potential_silent_zones"]
+      properties:
+        as_of: {"$ref":"#/components/schemas/Timestamp"}
+        villages:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Village"}
+        depots:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Depot"}
+        shelters:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Shelter"}
+        reports:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Report"}
+        inventory:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Inventory"}
+        roads:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Road"}
+        assessments:
+          type: "array"
+          items: {"$ref":"#/components/schemas/VillageAssessment"}
+        potential_silent_zones:
+          type: "array"
+          items: {"$ref":"#/components/schemas/SilentZone"}
+    Triage:
+      type: "object"
+      additionalProperties: false
+      required: ["status","reason"]
+      properties:
+        status:
+          type: "string"
+          enum: ["triaged","resolved"]
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 500
+    ReservationInput:
+      type: "object"
+      additionalProperties: false
+      required: ["id","depot_id","village_id","sku","quantity","reason"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        responder_id: {"$ref":"#/components/schemas/Uuid"}
+        depot_id: {"$ref":"#/components/schemas/Uuid"}
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        sku:
+          type: "string"
+          minLength: 1
+        quantity:
+          type: "integer"
+          minimum: 1
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 500
+    Reservation:
+      type: "object"
+      additionalProperties: false
+      required: ["id","depot_id","village_id","sku","quantity","reason","status"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        responder_id: {"$ref":"#/components/schemas/Uuid"}
+        depot_id: {"$ref":"#/components/schemas/Uuid"}
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        sku:
+          type: "string"
+          minLength: 1
+        quantity:
+          type: "integer"
+          minimum: 1
+        reason:
+          type: "string"
+          minLength: 1
+          maxLength: 500
+        status:
+          type: "string"
+          enum: ["reserved","released","fulfilled"]
+    AllocationSuggestion:
+      type: "object"
+      additionalProperties: false
+      required: ["village_id","sku","quantity","reasons"]
+      properties:
+        village_id: {"$ref":"#/components/schemas/Uuid"}
+        sku:
+          type: "string"
+          minLength: 1
+        quantity:
+          type: "integer"
+          minimum: 1
+        reasons:
+          type: "array"
+          items:
+            type: "string"
+    Allocations:
+      type: "object"
+      additionalProperties: false
+      required: ["as_of","suggestions"]
+      properties:
+        as_of: {"$ref":"#/components/schemas/Timestamp"}
+        suggestions:
+          type: "array"
+          items: {"$ref":"#/components/schemas/AllocationSuggestion"}
+    RouteInput:
+      type: "object"
+      additionalProperties: false
+      required: ["from_node_id","to_node_id"]
+      properties:
+        from_node_id: {"$ref":"#/components/schemas/Uuid"}
+        to_node_id: {"$ref":"#/components/schemas/Uuid"}
+    Route:
+      type: "object"
+      additionalProperties: false
+      required: ["status","as_of","road_ids","distance_m","reasons"]
+      oneOf:
+        - properties:
+            status: {const: "found"}
+            distance_m: {const: 0}
+            road_ids: {maxItems: 0}
+        - properties:
+            status: {const: "found"}
+            distance_m: {type: "integer", minimum: 1}
+            road_ids: {minItems: 1}
+        - properties:
+            status: {const: "unreachable"}
+            distance_m: {type: "null"}
+            road_ids: {maxItems: 0}
+      properties:
+        status:
+          type: "string"
+          enum: ["found","unreachable"]
+        as_of: {"$ref":"#/components/schemas/Timestamp"}
+        road_ids:
+          type: "array"
+          items: {"$ref":"#/components/schemas/Uuid"}
+        distance_m:
+          anyOf: [{"type":"integer","minimum":0},{"type":"null"}]
+        reasons:
+          type: "array"
+          items:
+            type: "string"
+    Delivery:
+      type: "object"
+      additionalProperties: false
+      required: ["id","reservation_id","issuer_id","observed_at","key_id","signature","verification_status"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        reservation_id: {"$ref":"#/components/schemas/Uuid"}
+        issuer_id: {"$ref":"#/components/schemas/Uuid"}
+        observed_at: {"$ref":"#/components/schemas/Timestamp"}
+        key_id: {"$ref":"#/components/schemas/Uuid"}
+        signature:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{86}$"
+        verification_status:
+          type: "string"
+          enum: ["verified"]
+    SigningKey:
+      type: "object"
+      additionalProperties: false
+      required: ["id","issuer_id","algorithm","public_key","revoked_at"]
+      properties:
+        id: {"$ref":"#/components/schemas/Uuid"}
+        issuer_id: {"$ref":"#/components/schemas/Uuid"}
+        algorithm:
+          type: "string"
+          enum: ["Ed25519"]
+        public_key:
+          type: "string"
+          pattern: "^[A-Za-z0-9_-]{43}$"
+        revoked_at:
+          anyOf: [{"$ref":"#/components/schemas/Timestamp"},{"type":"null"}]
+    ReportEvent:
+      type: "object"
+      additionalProperties: false
+      required: ["event_id","schema_version","kind","observed_at","payload"]
+      properties:
+        event_id: {"$ref":"#/components/schemas/Uuid"}
+        schema_version:
+          type: "integer"
+          const: 1
+        kind:
+          type: "string"
+          const: "report.created"
+        observed_at: {"$ref":"#/components/schemas/Timestamp"}
+        payload: {"$ref":"#/components/schemas/ReportInput"}
+    RoadEvent:
+      type: "object"
+      additionalProperties: false
+      required: ["event_id","schema_version","kind","observed_at","payload"]
+      properties:
+        event_id: {"$ref":"#/components/schemas/Uuid"}
+        schema_version:
+          type: "integer"
+          const: 1
+        kind:
+          type: "string"
+          const: "road.status_reported"
+        observed_at: {"$ref":"#/components/schemas/Timestamp"}
+        payload: {"$ref":"#/components/schemas/ClosureInput"}
+    DeliveryEvent:
+      type: "object"
+      additionalProperties: false
+      required: ["event_id","schema_version","kind","observed_at","payload"]
+      properties:
+        event_id: {"$ref":"#/components/schemas/Uuid"}
+        schema_version:
+          type: "integer"
+          const: 1
+        kind:
+          type: "string"
+          const: "delivery.recorded"
+        observed_at: {"$ref":"#/components/schemas/Timestamp"}
+        payload: {"$ref":"#/components/schemas/DeliveryProof"}
+  responses:
+    Error400:
+      description: "Request could not be parsed"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "invalid_request"
+            message: "Request could not be parsed"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+    Error401:
+      description: "Valid credentials are required"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "authentication_required"
+            message: "Valid credentials are required"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+    Error403:
+      description: "This role cannot perform the operation"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "forbidden"
+            message: "This role cannot perform the operation"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+    Error404:
+      description: "Resource not found"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "not_found"
+            message: "Resource not found"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+    Error409:
+      description: "Operation conflicts with current state"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "state_conflict"
+            message: "Operation conflicts with current state"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+    Error422:
+      description: "Request fields failed validation"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "validation_error"
+            message: "Request fields failed validation"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+    Error503:
+      description: "Retry with the same identifiers"
+      content:
+        "application/json":
+          schema: {"$ref":"#/components/schemas/Error"}
+          example:
+            code: "temporarily_unavailable"
+            message: "Retry with the same identifiers"
+            request_id: "00000000-0000-4000-8000-000000000900"
+            details: []
+x-status-transitions:
+  report:
+    received: ["triaged"]
+    triaged: ["resolved"]
+    resolved: []
+  reservation:
+    reserved: ["released","fulfilled"]
+    released: []
+    fulfilled: []
+  client_queue:
+    queued: ["sending"]
+    sending: ["queued","acknowledged","needs_review"]
+    acknowledged: []
+    needs_review: []
