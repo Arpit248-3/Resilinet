@@ -168,3 +168,57 @@ Each row passed on file-backed SQLite except pure validation assertions within t
 | S21 | Secret redaction | test_no_sensitive_logs, test_privacy_and_production and test_production_rejects_demo_and_validates_schema check tested markers, production failures, write-only secret schemas and minimal output |
 
 No real PWA, deployed TLS endpoint, external decision engines, production signing infrastructure, load environment or off-host storage were available for verification.
+
+## Synchronization and incident lifecycle gate on 14 December 2026
+
+Continuing from `4a1049d` with migration `0004`:
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
+$env:UV_LINK_MODE = 'copy'
+uv run --locked --group browser ruff check backend migrations tests browser_tests
+uv run --locked --group browser ruff format --check backend migrations tests browser_tests
+uv run --locked pytest -q --tb=short
+uv run --locked --group browser pytest -q --tb=short browser_tests
+```
+
+Observed results:
+- `ruff check`: `All checks passed!`
+- `ruff format --check`: `51 files already formatted`
+- Backend suite (`tests/`): **95 passed, 0 failed, 0 skipped in 57.43s**
+- Chromium Playwright IndexedDB suite (`browser_tests/`): **6 passed, 0 failed, 0 skipped in 8.54s**
+- Isolated CLI drill (`alembic upgrade head`, `alembic current`, `alembic check`, idempotent `seed`, `backup`, `restore`, `review`, `bootstrap`, `prune-access`): reported `0004 (head)`, `No new upgrade operations detected.`, `READY: ready TABLES: 36 PATHS: 25`.
+
+### Synchronization mandatory test mapping
+
+| Scenario | Test and observed evidence |
+| --- | --- |
+| First SOS submission | `test_lost_ack_and_canonical_identity`, `test_startup_and_openapi` |
+| Same event retry | `test_lost_ack_and_canonical_identity`, `test_replay_and_conflict` |
+| Lost acknowledgement followed by retry | `test_lost_ack_and_canonical_identity`, `test_lost_response_reload_and_permanent_error` |
+| Concurrent duplicate submissions (separate DB connections) | `test_concurrent_replay_separate_connections` |
+| Same ID with conflicting payload | `test_lost_ack_and_canonical_identity` |
+| Unauthorized duplicate/status lookup | `test_guest_duplicate_and_correction_isolation`, `test_authenticated_cross_user_isolation`, `test_guest_status_and_replay` |
+| Mixed valid and invalid batch | `test_mixed_and_ambiguous_inputs`, `test_clock_skew_causal_correction_and_non_finite` |
+| Batch commit failure | `test_independent_commit_failure` |
+| Worker failure after ingestion | `test_late_unlocated_and_processing_failure`, `test_failure_and_backoff`, `test_bad_output_requires_review` |
+| Server restart after acknowledgement | `test_server_restart_after_ack`, `test_dependency_order_and_restart`, `test_restart_subprocess` |
+| Old report received late | `test_late_unlocated_and_processing_failure` |
+| Incorrect client clock | `test_clock_skew_causal_correction_and_non_finite`, `test_unknown_location_and_clock` |
+| Missing location & invalid coordinates | `test_late_unlocated_and_processing_failure`, `test_mixed_and_ambiguous_inputs`, `test_strict_input` |
+| Correction arriving before original report | `test_dependency_order_and_restart` |
+| Competing corrections | `test_competing_branches_and_stale_result`, `test_out_of_order_competing_corrections` |
+| Invalid correction cycles & cross-scope | `test_invalid_correction_graph`, `test_foreign_pending_parent_cannot_attach` |
+| Multiple citizens reporting one incident | `test_independent_grouping_and_split` |
+| Incorrect incident grouping corrected without data loss | `test_independent_grouping_and_split`, `test_grouping_correction` |
+| Two browser tabs attempting synchronization | `test_two_indexeddb_tabs`, `test_multitab_lock_and_inflight_recovery` |
+| Temporary network failure | `test_offline_and_real_reconnect`, `test_bounded_retries_pause_until_manual` |
+| Permanent validation failure | `test_lost_response_reload_and_permanent_error` |
+| Reconnection surge | `test_reconnect_pressure`, `test_concurrent_reconnection_surge` |
+| Authentication-required operational event | `test_operational_authentication` |
+| Legal and illegal incident transitions | `test_authorized_versioned_transitions`, `test_direct_assessment_to_resolution_shortcut` |
+| Reopening an incident | `test_authorized_versioned_transitions`, `test_partial_needs_resolution_and_reopening` |
+| Partial fulfillment without premature resolution | `test_partial_needs_resolution_and_reopening` |
+| 10-state offline honesty progression | `test_honest_ten_state_progression` |
+
+Arpit's React PWA on separate root `origin/main` (`645ae1c`, `frontend/`) was inspected at source/contract level (`outbox.ts`, `api/sync.ts`, `api/contracts.ts`, `components/SyncPanel.tsx`, `contracts/openapi.yaml`, `contracts/events.py`); Arpit's Playwright suite (`frontend/tests/*.spec.ts`) was not executed in this checkout because `frontend/` lives on `origin/main` and targets `/api/v1/sync/events`. Browser-level IndexedDB verification here executed `contracts/sync-client.mjs` and `browser_tests/fixture.html` against live FastAPI/SQLite in Chromium (`6/6` passing).

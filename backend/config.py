@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     access_seconds: int = Field(900, ge=60, le=1800)
     global_limit: int = Field(1800, ge=1, le=50000)
     operation_limit: int = Field(600, ge=1, le=10000)
+    sync_concurrency: int = Field(4, ge=1, le=16)
+    worker_concurrency: int = Field(4, ge=1, le=32)
     guest_limit: int = Field(15, ge=1, le=1000)
     account_limit: int = Field(180, ge=1, le=2000)
     login_limit: int = Field(8, ge=1, le=100)

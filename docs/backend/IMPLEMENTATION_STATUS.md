@@ -39,3 +39,17 @@ Starting at 474e64e, the existing foundation passed 55/55 tests before changes. 
 | In-process limits, production key and HTTPS checks, cache prevention and expired-access cleanup | TLS termination, shared quotas, secret management, retention policy enforcement and independent backup infrastructure remain deployment responsibilities |
 
 The security stage passed 73 tests, including the 55 foundation regressions. No frontend, intelligence, routing or signing implementation arrived during this stage. No remote delivery occurred.
+
+## Synchronization and incident lifecycle stage
+
+Continuing from `4a1049d`, the backend migrates forward to `0004` (`36` application tables, `25` OpenAPI paths) with durable batch sync (`POST /api/sync`), sync queue monitoring (`GET /api/disasters/{disaster_id}/sync/queue`), canonical SHA-256 payload fingerprinting (`backend/canonical.py`), out-of-order correction dependency resolution (`backend/dependencies.py`), explicit incident lifecycle transitions (`GET`/`PUT /api/disasters/{disaster_id}/incidents/{incident_id}/state`), and detailed private status (`?details=true`).
+
+After fetching `origin/main` (`645ae1c`, Arpit's prototype PWA, Dexie outbox, `contracts/openapi.yaml`, `contracts/events.py`, `intelligence/`, `decision_engine/`), the two git histories remain separate roots (`himanshu/backend-integration` vs `origin/main`). Direct wire incompatibilities between Arpit's `/api/v1/sync/events` + `/api/v1/auth/token` client and Himanshu's `/api/sync` + `/api/auth/login` contract are documented in [INTEGRATION_CONTRACTS.md](INTEGRATION_CONTRACTS.md); Arpit-owned files on `origin/main` were inspected without overwriting either history.
+
+| Implemented | Remaining boundary |
+| --- | --- |
+| Canonical SHA-256 SOS & delivery normalization (`-0.0 -> 0.0`, UTC microseconds, duplicate JSON key & `NaN`/`Inf` rejection) | Arpit `contracts/events.py` uses `event_digest` on `/api/v1` raw events; unify when merging branches |
+| `POST /api/sync` bounded batch (1–50), per-event atomic `BEGIN IMMEDIATE` transactions, 7 machine statuses, `sync_concurrency` backpressure | Arpit `frontend/src/api/sync.ts` targets `/api/v1/sync/events` (`acks`) and needs integration alignment |
+| Out-of-order corrections (`pending_dependency`), cycle/cross-user/cross-disaster isolation, competing branch `review`, `late` flagging | No coordinator review UI for resolving `competing_corrections` branches |
+| Versioned `incident_transitions`, verified owner delivery coverage for `partially_fulfilled`/`resolved`, reopening with `new_information` | Arpit PWA `Citizen.tsx` / `SyncPanel.tsx` lacks status polling for the 6 server-backed states and guest capability flow |
+| Reference client adapter `contracts/sync-client.mjs` (10 honest states, `sync_in_progress` claim/Web Locks, 413/422 splits, bounded retries) + headless Chromium IndexedDB tests (`browser_tests/`) | Live integration against Arpit's React PWA (`frontend/`) awaits coordinated branch merge |

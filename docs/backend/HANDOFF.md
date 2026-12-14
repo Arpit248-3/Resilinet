@@ -2,7 +2,7 @@
 
 Himanshu owns the API, storage, authorization, synchronization, execution, audit, integration and backend tests. Arpit owns the React PWA, offline queue, simulations, NLP, evidence, priority, silence, recommendation and routing algorithms. Both review [contracts](INTEGRATION_CONTRACTS.md).
 
-No teammate refs were available at discovery. Fetch before integrating. If a separate root appears, compare trees and reconcile deliberately without replacing either history. Never push a partial stage. Keep the adjacent project note and future teammate files intact. See [status](IMPLEMENTATION_STATUS.md), [plan](IMPLEMENTATION_PLAN.md) and [test evidence](TEST_MATRIX.md).
+No teammate refs were available at discovery. Fetch before integrating. After `origin/main` (`645ae1c`) appeared as a separate root with Arpit's prototype PWA, `contracts/openapi.yaml`, `intelligence/` and `decision_engine/`, both trees were compared without replacing either history; see [INTEGRATION_CONTRACTS.md](INTEGRATION_CONTRACTS.md) for the exact route and schema differences to reconcile on merge. Never push a partial stage. Keep the adjacent project note and future teammate files intact. See [status](IMPLEMENTATION_STATUS.md), [plan](IMPLEMENTATION_PLAN.md) and [test evidence](TEST_MATRIX.md).
 
 ## First local run on Windows
 
@@ -74,4 +74,6 @@ A same-disk rehearsal protects against neither disk loss nor an infrastructure f
 
 ## Deployment work still required
 
-Configure production secrets and HTTPS origins, actual TLS termination, trusted forwarding, shared ingress quotas, encrypted storage, restricted ACLs, monitoring and off-host recovery. Test credential provisioning and review staffing in the target deployment. Disable raw proxy/access logging of request bodies, query strings and credentials. Keep signing private keys outside database and application logs. Signing, route decisions, frontend synchronization and the real algorithm integrations remain open.
+Configure production secrets and HTTPS origins, actual TLS termination, trusted forwarding, shared ingress quotas, encrypted storage, restricted ACLs, monitoring and off-host recovery. Test credential provisioning and review staffing in the target deployment. Disable raw proxy/access logging of request bodies, query strings and credentials. Keep signing private keys outside database and application logs.
+
+For offline PWA operation, **offline storage is not offline communication**: an SOS saved locally in IndexedDB cannot reach responders until a functioning communication channel connects to the server. Browser storage eviction (quota pressure, OS cleanup, private/incognito sessions) or physical device loss destroys unsynchronized reports and guest capability secrets; production clients should request `navigator.storage.persist()`, clearly advise citizens of local-only status, and pair with alternative communication channels (mesh/SMS/radio relay) when IP connectivity fails. Signing, route decisions, Arpit `origin/main` PWA route reconciliation and the real algorithm integrations remain open.

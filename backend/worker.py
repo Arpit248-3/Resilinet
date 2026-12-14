@@ -9,14 +9,16 @@ from importlib import import_module
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import Engine, and_, or_, select, update
+from sqlalchemy import Engine, and_, func, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
+from backend import dependencies
 from backend.config import Settings
 from backend.integrations import AnalysisInput, Analyzer, PermanentFailure
 from backend.logs import record
 from backend.persistence.db import database, now, stamp, write
 from backend.persistence.v1 import analyses, assessments, incidents, jobs, reports
+from backend.persistence.v4 import events
 from backend.schemas import SOS, Assessment
 from backend.service import current_link, trace
 
@@ -43,6 +45,7 @@ def claim(engine: Engine, settings: Settings, worker_id: str, *, clock=now) -> C
     with write(engine) as session:
         instant = clock()
         at = stamp(instant)
+        dependencies.drain(session, at)
         expired = and_(jobs.c.status == "processing", jobs.c.lease_until <= at)
         # A crash during the final attempt must not strand a lease forever.
         session.execute(
@@ -50,10 +53,23 @@ def claim(engine: Engine, settings: Settings, worker_id: str, *, clock=now) -> C
             .where(expired, jobs.c.attempt_count >= jobs.c.max_attempts)
             .values(status="manual_review", lease_until=None, last_error_code="lease_exhausted")
         )
+        active = session.scalar(
+            select(func.count())
+            .select_from(jobs)
+            .where(jobs.c.status == "processing", jobs.c.lease_until > at)
+        )
+        if active >= settings.worker_concurrency:
+            return None
         eligible = or_(and_(due, jobs.c.next_retry_at <= at), expired)
         job = session.execute(
             select(jobs)
-            .where(eligible, jobs.c.attempt_count < jobs.c.max_attempts)
+            .join(
+                events,
+                and_(
+                    jobs.c.disaster_id == events.c.disaster_id, jobs.c.event_id == events.c.event_id
+                ),
+            )
+            .where(eligible, jobs.c.attempt_count < jobs.c.max_attempts, events.c.status == "ready")
             .order_by(jobs.c.next_retry_at, jobs.c.created_at, jobs.c.job_id)
             .limit(1)
         ).first()
@@ -126,6 +142,8 @@ def complete(engine: Engine, ticket: Claim, output: Assessment, *, clock=now) ->
     with write(engine) as session:
         instant = stamp(clock())
         link = current_link(session, scope, event)
+        if dependencies.lookup(session, scope, event).status != "ready":
+            return False
         if (link.version if link else 0) + 1 != ticket.item.input_version:
             return False
         changed = session.execute(
@@ -147,7 +165,16 @@ def complete(engine: Engine, ticket: Claim, output: Assessment, *, clock=now) ->
                 priority=output.priority,
             )
         )
-        if link and link.incident_id:
+        if (
+            link
+            and link.incident_id
+            and session.scalar(
+                select(incidents.c.status).filter_by(
+                    disaster_id=scope, incident_id=link.incident_id
+                )
+            )
+            == "open"
+        ):
             # This assessment records the contribution of this report, never a synthesized total.
             version = session.execute(
                 update(incidents)

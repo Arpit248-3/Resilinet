@@ -1,12 +1,13 @@
 # Backend implementation order
 
 1. **Verified in 747256f.** Establish versioned SQL storage, explicit migrations and recovery. Implement authenticated scoped SOS writes, immutable intake, replay safety, fenced database jobs and honest dependency health. Gate on crash, contention, migration, isolation, rollback, privacy and restoration tests.
-2. **Security boundary verified.** Scoped account provisioning, revocation, guest status and private object filters are implemented. **Next** integrate device lifecycle and offline batch sync. Agree replay keys, schema versions, corrections and per-item conflicts with the IndexedDB client. Test disconnect after commit.
-3. Integrate Arpit's intelligence functions through typed adapters. Test stale inputs, conflicting evidence, missing data and failure isolation. Review grouping with operators. Record distinct evidence, priority and zone history.
-4. Extend the tested receive-only ledger and proposal approval to conditional reservations and execution. Test concurrent approvals, insufficient quantities and stale snapshots. Keep recommendations advisory until an authorized actor approves an exact version.
-5. Add scoped hazard updates, NetworkX adapter, route invalidation and dispatch gates. Test blocked, unknown and outdated routes.
-6. Build on the offline evidence and review intake with quantity reconciliation and final delivery validation. Implement Ed25519 signing, trusted key rotation and independent verification. Test tampering and repeated submissions. A signature proves integrity under a key only.
-7. Integrate dashboard projections and exercise disaster simulations, redaction, load, recovery and field deployment. Fetch again and reconcile teammate history on an integration branch before final remote delivery.
+2. **Verified in 4a1049d.** Scoped account provisioning, revocation, guest status and private object filters are implemented.
+3. **Synchronization & incident lifecycle stage.** Implemented `POST /api/sync`, canonical SHA-256 payload fingerprinting, out-of-order correction dependency resolution, explicit versioned incident state transitions, `GET /sync/queue`, 10-state offline honesty mapping, `contracts/sync-client.mjs` and Chromium IndexedDB tests (`browser_tests/`). Compared against Arpit's `origin/main` (`645ae1c`) PWA and documented required compatibility alignments before branch merge.
+4. Integrate Arpit's intelligence functions (`intelligence/`) through typed adapters. Test stale inputs, conflicting evidence, missing data and failure isolation. Review grouping with operators. Record distinct evidence, priority and zone history.
+5. Extend the tested receive-only ledger and proposal approval to conditional reservations and execution. Test concurrent approvals, insufficient quantities and stale snapshots. Keep recommendations advisory until an authorized actor approves an exact version.
+6. Add scoped hazard updates, NetworkX / `decision_engine/routing.py` adapter, route invalidation and dispatch gates. Test blocked, unknown and outdated routes.
+7. Build on the offline evidence and review intake with quantity reconciliation and final delivery validation. Implement Ed25519 signing, trusted key rotation and independent verification. Test tampering and repeated submissions. A signature proves integrity under a key only.
+8. Reconcile `himanshu/backend-integration` and Arpit's `origin/main` (`645ae1c`) routes/schemas on an integration branch, exercise disaster simulations, redaction, load, recovery and field deployment before final remote delivery.
 
 Each stage updates the failure matrix, tests, contracts and handoff with executed evidence. Preserve original records and teammate work. No competing decision algorithms. Never claim completion from fixtures, response codes alone or unexecuted plans.
 

@@ -1,0 +1,160 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthetic synchronization contract fixture</title>
+<script type="module">
+import {
+  CLAIM_LEASE_MS,
+  HONEST_STATES,
+  coordinate,
+  deriveHonestState,
+  due,
+  fetchReportStatus,
+  recovery,
+  transmit,
+} from "/sync-client.mjs";
+const scope = location.pathname.split("/").at(-1);
+const db = await new Promise((resolve, reject) => {
+  const req = indexedDB.open("resilinet-contract-" + scope, 1);
+  req.onupgradeneeded = () => {
+    req.result.createObjectStore("outbox");
+    req.result.createObjectStore("receipt");
+    // Only disposable synthetic test capabilities. Production needs protected storage.
+    req.result.createObjectStore("testProof");
+  };
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+function transaction(operation) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["outbox", "receipt", "testProof"], "readwrite");
+    const result = operation(name => tx.objectStore(name));
+    tx.oncomplete = () => resolve(result?.result);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+const rows = () => transaction(store => store("outbox").getAll());
+const receipts = () => transaction(store => store("receipt").getAll());
+const getCapability = id => transaction(store => store("testProof").get(id));
+async function capture(text) {
+  const event = { schema_version: 1, event_id: crypto.randomUUID(), text,
+                  captured_at: new Date().toISOString(), location: null };
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+                  n => n.toString(16).padStart(2, "0")).join("");
+  await transaction(store => {
+    store("outbox").add({event, guest: true, state: "saved_locally", attempts: 0}, event.event_id);
+    store("testProof").add(token, event.event_id);
+  });
+  return event.event_id;
+}
+const snapshot = () => rows().then(list => list.filter(row => due(row, Date.now(), true)));
+
+async function claimDue(manual, locked, staged) {
+  if (staged) return staged;
+  const now = Date.now();
+  const claimId = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["outbox"], "readwrite");
+    const queue = tx.objectStore("outbox");
+    const req = queue.getAll();
+    const claimed = [];
+    req.onsuccess = () => {
+      const list = req.result;
+      const inFlight = list.filter(r => r.state === "sync_in_progress");
+      if (!locked && inFlight.some(r => (r.leaseUntil ?? 0) > now)) {
+        return;
+      }
+      for (const r of inFlight) {
+        const recovered = { ...r, state: "awaiting_sync", claim: null, leaseUntil: null, retryAt: null };
+        queue.put(recovered, r.event.event_id);
+        Object.assign(r, recovered);
+      }
+      const eligible = list.filter(r => due(r, now, manual)).slice(0, 50);
+      for (const r of eligible) {
+        const next = {
+          ...r,
+          state: "sync_in_progress",
+          claim: claimId,
+          leaseUntil: now + CLAIM_LEASE_MS,
+          retryAt: null,
+        };
+        queue.put(next, r.event.event_id);
+        claimed.push(next);
+      }
+    };
+    tx.oncomplete = () => resolve(claimed);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function flush(manual, staged, drop = false, bypassLock = false) {
+  const execute = async (locked) => {
+    const selected = await claimDue(manual, locked, staged);
+    if (selected.length) {
+      const results = await transmit({disasterId: scope, rows: selected, getCapability,
+        send: async (...args) => {
+          const response = await fetch(...args);
+          if (drop) throw new Error("simulated response loss after server commit");
+          return response;
+        }});
+      window.outcomes = results;
+      await transaction(store => {
+        const queue = store("outbox");
+        results.forEach((result, i) => {
+          const sent = selected[i];
+          const id = sent.event.event_id;
+          const current = queue.get(id);
+          current.onsuccess = () => {
+            // Stale tabs cannot resurrect an acknowledged row, clobber a newer claim, or regress a permanent error.
+            const row = current.result;
+            if (!row) return;
+            if (!staged && (row.state !== "sync_in_progress" || row.claim !== sent.claim)) return;
+            if (result.state === "received_by_server") {
+              store("receipt").put({ ...result.acknowledgement, honest_state: HONEST_STATES.received_by_server }, id);
+              queue.delete(id);
+            } else {
+              queue.put({ ...row, ...result }, id);
+            }
+          };
+        });
+      });
+    }
+    const waiting = (await rows()).filter(r => due(r, Infinity));
+    return waiting.length ? Math.min(...waiting.map(r => r.retryAt ?? 0)) : null;
+  };
+  if (bypassLock) return execute(false);
+  return coordinate("resilinet-sync-" + scope, execute);
+}
+
+async function lookupHonestState(eventId) {
+  const list = await rows();
+  const queued = list.find(r => r.event.event_id === eventId);
+  if (queued) return deriveHonestState(queued, null);
+  const receipt = await transaction(store => store("receipt").get(eventId));
+  if (!receipt) return null;
+  const cap = await getCapability(eventId);
+  const res = await fetchReportStatus({
+    disasterId: scope,
+    eventId,
+    capabilityToken: cap,
+    details: true,
+  });
+  return deriveHonestState({ state: "received_by_server" }, res.ok ? res.status : null);
+}
+
+window.fixture = {
+  rows,
+  receipts,
+  capture,
+  snapshot,
+  flush,
+  lookupHonestState,
+  connect() { window.controls = recovery(flush); },
+  makeDue: async () => transaction(store => {
+    const cursor = store("outbox").openCursor();
+    cursor.onsuccess = () => {
+      const entry = cursor.result;
+      if (entry) { entry.update({...entry.value, retryAt: 0}); entry.continue(); }
+    };
+  }),
+};
+</script>

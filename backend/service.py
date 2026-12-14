@@ -7,6 +7,8 @@ from uuid import UUID, uuid4, uuid5
 from sqlalchemy import Engine, select, update
 from sqlalchemy.dialects.sqlite import insert
 
+from backend import dependencies
+from backend.canonical import event_values
 from backend.config import Settings
 from backend.errors import Problem
 from backend.logs import record
@@ -21,7 +23,9 @@ from backend.persistence.v1 import (
     reports,
     users,
 )
+from backend.persistence.v2 import assignments
 from backend.persistence.v3 import capabilities
+from backend.persistence.v4 import events, transitions
 from backend.schemas import SOS, Ack, GroupChange, GroupResult, PrivateStatus
 from backend.security import Identity, authorize, digest, reading
 
@@ -42,7 +46,7 @@ def guest_reference(s, scope):
     return user
 
 
-def private_status(engine, scope, event, identity, secret):
+def private_status(engine, scope, event, identity, secret, *, details=False):
     with reading(engine) as s:
         if identity:
             user = authorize(s, scope, identity).user
@@ -70,9 +74,45 @@ def private_status(engine, scope, event, identity, secret):
             .order_by(jobs.c.input_version.desc())
             .limit(1)
         )
+        more = {}
+        if details:
+            entry = dependencies.lookup(s, scope, event)
+            more = dict(
+                processing_status=state, dependency_state=entry.status, late=bool(entry.late)
+            )
+            if entry.status == "pending_dependency":
+                more["processing_status"] = "blocked"
+            link = current_link(s, scope, entry.root_id) if entry.root_id else None
+            if link and link.incident_id:
+                incident = link.incident_id
+                inc_status = s.scalar(
+                    select(incidents.c.status).filter_by(disaster_id=scope, incident_id=incident)
+                )
+                phase = s.scalar(
+                    select(transitions.c.status)
+                    .filter_by(disaster_id=scope, incident_id=incident)
+                    .order_by(transitions.c.version.desc())
+                    .limit(1)
+                )
+                more["incident_state"] = phase or (
+                    "resolved" if inc_status == "closed" else "reported"
+                )
+                if more["incident_state"] not in ("resolved", "cancelled"):
+                    states = set(
+                        s.scalars(
+                            select(assignments.c.status).filter_by(
+                                disaster_id=scope, incident_id=incident
+                            )
+                        )
+                    )
+                    if "dispatched" in states:
+                        more["assignment_state"] = "response_in_progress"
+                    elif "planned" in states:
+                        more["assignment_state"] = "response_assigned"
         return PrivateStatus(
             schema_version=1,
             event_id=event,
+            **more,
             status={"pending": "received", "processing": "processing", "completed": "assessed"}.get(
                 state, "review"
             ),
@@ -122,6 +162,12 @@ def ingest(
 ) -> Ack:
     event = str(item.event_id)
     with write(engine) as session:
+        current = now()
+        at = stamp(current)
+        try:
+            values = event_values(scope, item, current)
+        except (OverflowError, ValueError) as exc:
+            raise Problem(422, "invalid_request") from exc
         issued = None
         if identity:
             user = authorize(session, scope, identity).user
@@ -146,15 +192,19 @@ def ingest(
                     )
                 ):
                     raise Problem(409, "conflict")
-            if existing.user_id != user or existing.original_json != original:
+            previous = dependencies.lookup(session, scope, event)
+            if existing.user_id != user or previous.fingerprint != values["fingerprint"]:
                 raise Problem(409, "conflict")
             job = session.execute(
                 select(jobs.c.job_id).filter_by(disaster_id=scope, event_id=event, input_version=1)
             ).scalar_one()
             received, suspect, status = existing.received_at, existing.clock_suspect, "duplicate"
         else:
-            current = now()
-            at = stamp(current)
+            if item.corrects_event_id and not identity and not secret:
+                raise Problem(401, "unauthorized")
+            dependencies.validate_reference(
+                session, scope, item, user, digest(secret) if secret else None, at
+            )
             loc = item.location
             times = [item.captured_at, item.occurred_at, loc.captured_at if loc else None]
             suspect = any(t and abs(current - t) > timedelta(days=7) for t in times) or bool(
@@ -175,6 +225,7 @@ def ingest(
                     accuracy_m=loc.accuracy_m if loc else None,
                 )
             )
+            session.execute(events.insert().values(**values))
             job = enqueue(session, settings, scope, event, 1, at)
             if not identity:
                 if not secret:
@@ -187,8 +238,21 @@ def ingest(
                         expires_at=stamp(current + timedelta(days=30)),
                     )
                 )
-            trace(session, scope, "sos.accepted", event, correlation, user if identity else None)
+            trace(
+                session,
+                scope,
+                "sos.correction" if item.corrects_event_id else "sos.accepted",
+                event,
+                correlation,
+                user if identity else None,
+            )
             received, status = at, "accepted"
+        if item.corrects_event_id:
+            dependencies.resolve(session, scope, event, at)
+        dependencies.drain(session, at, scope=scope)
+        stored = dependencies.lookup(session, scope, event)
+        if stored.status == "pending_dependency":
+            status = "pending_dependency"
         ack = Ack(
             schema_version=1,
             disaster_id=scope,
@@ -199,6 +263,9 @@ def ingest(
             status=status,
             capability_token=issued,
         )
+    # Reviewable branches must remain durable, even though the client cannot acknowledge them.
+    if stored.status in ("review", "rejected"):
+        raise Problem(409, stored.reason or "conflict")
     record("sos." + status, correlation, disaster_id=scope, entity_id=event)
     return ack
 
@@ -226,6 +293,9 @@ def regroup(
     version = item.expected_version + 1
     with write(engine) as session:
         user = authorize(session, scope, identity, "coordinator").user
+        entry = dependencies.lookup(session, scope, event)
+        if entry and entry.candidate_id:
+            raise Problem(409, "group_original_only")
         if not session.scalar(
             select(reports.c.event_id).filter_by(disaster_id=scope, event_id=event)
         ):

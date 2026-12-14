@@ -72,6 +72,16 @@ class SOS(V1):
     occurred_at: ClientTime | None = None
     affected_people: StrictInt | None = Field(None, ge=0, le=10000000)
     location: Location | None = None
+    corrects_event_id: UUID | None = None
+    expected_version: StrictInt | None = Field(None, ge=1, le=31)
+
+    @model_validator(mode="after")
+    def correction(self):
+        if (self.corrects_event_id is None) != (self.expected_version is None):
+            raise ValueError("Supply both correction fields")
+        if self.corrects_event_id == self.event_id:
+            raise ValueError("Self-reference")
+        return self
 
 
 class Ack(V1):
@@ -80,7 +90,7 @@ class Ack(V1):
     job_id: UUID
     received_at: AwareDatetime
     clock_suspect: bool
-    status: Literal["accepted", "duplicate"]
+    status: Literal["accepted", "duplicate", "pending_dependency"]
     capability_token: str | None = Field(
         None,
         repr=False,
@@ -91,6 +101,11 @@ class Ack(V1):
 class PrivateStatus(V1):
     event_id: UUID
     status: Literal["received", "processing", "assessed", "review"]
+    processing_status: str | None = None
+    dependency_state: str | None = None
+    incident_state: str | None = None
+    assignment_state: Literal["response_assigned", "response_in_progress"] | None = None
+    late: bool | None = None
 
 
 class GroupChange(V1):

@@ -1,3 +1,4 @@
+from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -8,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
-from backend import service
+from backend import incidents, service, synchronization
 from backend.config import Settings
 from backend.errors import Problem, error
 from backend.http import Limits
@@ -44,11 +45,14 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     engine = database(settings)
     api = FastAPI(
         title="ResiliNet",
-        version="1.1.0",
+        version="1.2.0",
         docs_url=None if settings.environment == "production" else "/docs",
         redoc_url=None,
     )
     api.include_router(router)
+    api.include_router(synchronization.router)
+    api.include_router(incidents.router)
+    api.state.sync_slots = BoundedSemaphore(settings.sync_concurrency)
     api.state.settings = settings
     api.state.limiter = Limiter()
     api.state.engine = engine
@@ -135,6 +139,7 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
 
     @api.get(
         "/api/disasters/{disaster_id}/reports/{event_id}/status",
+        response_model_exclude_none=True,
         responses=errors,
         openapi_extra={"security": [{"ReportCapability": []}]},
     )
@@ -144,9 +149,12 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         identity: OptionalIdentity,
         request: Request,
         secret: Capability = None,
+        details: bool = False,
     ) -> PrivateStatus:
         validate_capability(request, identity, secret)
-        return service.private_status(engine, str(disaster_id), str(event_id), identity, secret)
+        return service.private_status(
+            engine, str(disaster_id), str(event_id), identity, secret, details=details
+        )
 
     @api.put("/api/disasters/{disaster_id}/reports/{event_id}/incident", responses=errors)
     def group(

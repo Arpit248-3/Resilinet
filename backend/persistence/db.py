@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from backend.config import Settings
-from backend.persistence import v1, v2, v3
+from backend.persistence import v1, v2, v3, v4
 
-HEAD = "0003"
-TABLES = v1.TABLES + v2.TABLES + v3.TABLES
+HEAD = "0004"
+TABLES = v1.TABLES + v2.TABLES + v3.TABLES + v4.TABLES
 
 
 def now() -> datetime:

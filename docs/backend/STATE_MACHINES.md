@@ -4,15 +4,43 @@
 
 | From | Event and guard | Committed effect |
 | --- | --- | --- |
-| Unseen | Valid v1 SOS, active operation, guest or scoped account | Original, pending job and audit in one commit, 202 |
-| Accepted | Same author or guest capability and normalized event | Original acknowledgement identifiers and receipt time, 200 duplicate |
-| Accepted | Different author or content | 409 conflict, no changes |
+| Unseen | Valid v1 SOS, active operation, guest or scoped account | Original, `sos_events` (`ready` or `pending_dependency`), pending job and audit in one commit, 202 (or `"accepted"`/`"pending_dependency"` in `/api/sync`) |
+| Accepted (`ready` or `pending_dependency`) | Same author or unexpired guest capability and identical canonical fingerprint | Original acknowledgement identifiers and receipt time, 200 `duplicate` (or `pending_dependency` if parent still missing) |
+| Accepted (`review` or `rejected`) | Identical replay of a conflicted/stale/rejected correction branch | 409 (`conflict`) with stored reason; original report and review state remain preserved |
+| Accepted | Different author, missing/expired capability or changed canonical fingerprint | 409 `conflict`, no changes |
+| Correction (`corrects_event_id`) | Self-reference, dependency cycle, cross-user parent or invalid schema | 422 `dependency_cycle`/`invalid_request` or 409 `conflict`, no writes |
+| `pending_dependency` | Parent SOS ingested cleanly by same author/capability; matching `event_version = parent.event_version + 1`; no sibling branch | Resolves `parent_id`, `root_id`, `status = "ready"` (`drain` up to 32 per tx; worker polling drains remaining) |
+| `pending_dependency` or `ready` parent | Competing branch (`sibling` exists on same parent), mismatched `expected_version`, or rejected/cross-user parent | Affected derived branches move to `review` (`competing_corrections`/`stale_version`) or `rejected` (`conflict`), non-completed jobs move to `manual_review`, original root stays eligible |
 | Any | Validation, authorization or commit fails | No success. Roll back failed transaction. Retry uncertain outcomes under the same ID |
-| Ungrouped, link version 0 | Operator submits expected_version 0 and an explicit incident UUID | Create an open group only when create_incident is true, otherwise require an existing open group |
+| Ungrouped root SOS, link version 0 | Operator submits expected_version 0 and an explicit incident UUID (corrections refused with `group_original_only`) | Create an open group only when create_incident is true, otherwise require an existing open group |
 | Linked or previously unlinked | Operator supplies current expected_version and a changed target | Append link at version +1. Null unlinks. Advance affected incident versions and queue a new input |
 | Any link | Identical change_id, author and input | Return prior result without reapplying it. Conflicting reuse or stale expected_version returns 409 |
 
 New SOS events do not create incidents. Multiple reports may share one incident. Superseding a link preserves every original and prior assessment. Delivery observations also preserve the submitted evidence.
+
+## Offline client outbox (`contracts/sync-client.mjs`)
+
+| Current | Condition | Next and effects |
+| --- | --- | --- |
+| `saved_locally` / `awaiting_sync` / `pending_dependency` | Due (`retryAt <= now`) or manual retry; acquires Web Lock (or lease check) | Persist `sync_in_progress` with `claim` UUID and `leaseUntil` in IndexedDB before `fetch` |
+| `sync_in_progress` | Crash/reload or expired lease (`leaseUntil <= now`) | Reclaim to `awaiting_sync`, clear `claim` and `retryAt`, eligible for retry |
+| `sync_in_progress` | Matching `claim` receives `accepted` or `duplicate` with `server_ref`, `received_at`, `job_id` | Store durable receipt (`received_by_server`) and remove from pending outbox; lookup server status via `GET .../status?details=true` |
+| `sync_in_progress` | `invalid`, `conflict`, or `authentication_required` | Move to terminal/paused state (`invalid`, `conflict`, or `authentication_required`); never retry permanently invalid/conflicting payloads automatically |
+| `sync_in_progress` | `retryable_error`, `pending_dependency`, 429/5xx, or network/timeout error | Exponential backoff with jitter (capped at 300s, honoring `Retry-After`) up to `MAX_ATTEMPTS = 6`; move to `retry_paused` when exhausted until manual retry |
+
+## Incident lifecycle transitions (`backend/incidents.py`)
+
+| From | Allowed targets | Guards and effects |
+| --- | --- | --- |
+| `reported` | `assessing_needs`, `response_pending`, `manual_review`, `cancelled` | Coordinator only, matching `expected_version`; `response_pending` requires non-empty valid `needs` |
+| `assessing_needs` | `response_pending`, `response_in_progress`, `partially_fulfilled`, `resolved`, `manual_review`, `cancelled` | `response_in_progress` requires a dispatched assignment; `partially_fulfilled`/`resolved` require `reason = "field_review"`, non-empty `needs` and verified owner delivery evidence |
+| `response_pending` | `assessing_needs`, `response_in_progress`, `partially_fulfilled`, `resolved`, `manual_review`, `cancelled` | Same dispatch and verified evidence guards; water delivery never satisfies an outstanding medical need |
+| `response_in_progress` | `assessing_needs`, `partially_fulfilled`, `resolved`, `manual_review`, `cancelled` | Same verified coverage check; `partially_fulfilled` requires partial (>0, not complete) coverage |
+| `partially_fulfilled` | `assessing_needs`, `response_in_progress`, `partially_fulfilled`, `resolved`, `manual_review`, `cancelled` | Monotonic need quantities; `resolved` closes incident only when all needs are covered |
+| `manual_review` | `assessing_needs`, `response_pending`, `cancelled` | Coordinator review recovery |
+| `resolved` / `cancelled` | `assessing_needs` | Reopening requires `reason = "new_information"`, reopens `incidents.status = "open"`, resets prior `evidence_event_ids` and ignores deliveries received before reopening |
+
+Exact `request_id` replay by the same coordinator on the same incident with matching payload returns the recorded historical `Phase` snapshot without reapplying state changes. Changed actor, incident or payload returns `409 conflict`.
 
 ## Processing
 

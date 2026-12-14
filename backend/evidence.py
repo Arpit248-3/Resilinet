@@ -2,30 +2,37 @@
 
 from sqlalchemy import select
 
+from backend.canonical import canonical_json
 from backend.errors import Problem
 from backend.persistence.db import now, stamp, write
 from backend.persistence.v2 import assignments, delivery_events
 from backend.persistence.v3 import changes, decisions, reviews
-from backend.requests import EvidenceStatus
+from backend.requests import EvidenceStatus, Observation
 from backend.security import authorize
 from backend.service import trace
 
 
-def submit(engine, scope, identity, item, correlation, *, recovery=None):
+def submit(engine, scope, identity, item, correlation, *, recovery=None, sync=False):
     event = str(item.event_id)
     assignment = str(item.assignment_id)
     with write(engine) as s:
         actor = authorize(s, scope, identity, "coordinator" if recovery else "volunteer")
         original = item.model_dump_json()
+        received = stamp(now())
         prior = s.execute(
             select(delivery_events, reviews.c.reason, reviews.c.recovery_reason)
             .outerjoin(reviews)
             .where(delivery_events.c.disaster_id == scope, delivery_events.c.event_id == event)
         ).first()
         if prior:
-            if not prior.reason or (prior.user_id, prior.original_json, prior.recovery_reason) != (
+            if not prior.reason:
+                raise Problem(409, "conflict")
+            prior_bytes = canonical_json(
+                Observation.model_validate_json(prior.original_json).model_dump()
+            )
+            if (prior.user_id, prior_bytes, prior.recovery_reason) != (
                 actor.user,
-                original,
+                canonical_json(item.model_dump()),
                 recovery,
             ):
                 raise Problem(409, "conflict")
@@ -63,7 +70,7 @@ def submit(engine, scope, identity, item, correlation, *, recovery=None):
                     user_id=actor.user,
                     original_json=original,
                     captured_at=item.captured_at.isoformat(),
-                    received_at=stamp(now()),
+                    received_at=received,
                 )
             )
             s.execute(
@@ -76,11 +83,14 @@ def submit(engine, scope, identity, item, correlation, *, recovery=None):
         decision = s.scalar(
             select(decisions.c.decision).filter_by(disaster_id=scope, event_id=event)
         )
-    return EvidenceStatus(
+    result = EvidenceStatus(
         schema_version=1,
         event_id=event,
         status=decision or ("submitted" if reason == "owner" else "needs_review"),
     )
+    if sync:
+        return result, prior is not None, prior.received_at if prior else received
+    return result
 
 
 def decide(engine, scope, identity, event, item, correlation):

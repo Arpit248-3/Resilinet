@@ -28,7 +28,7 @@ def test_startup_and_openapi(client):
         signing="degraded",
     )
     document = client.get("/openapi.json").json()
-    assert len(document["paths"]) == 22
+    assert len(document["paths"]) == 25
     post = document["paths"]["/api/disasters/{disaster_id}/sos"]["post"]
     assert {"200", "202", "409", "422", "503"} <= set(post["responses"])
     assert post["security"] == [{"HTTPBearer": []}, {}]

@@ -189,6 +189,13 @@ def test_query_plans(engine):
         ),
         ("assignments WHERE disaster_id=? AND user_id=? AND status=?", "ix_assignments_owner"),
         ("hazards WHERE disaster_id=? AND zone_id=? AND status=?", "ix_hazards_zone"),
+        ("sos_events WHERE status=? AND disaster_id=? AND candidate_id=?", "ix_sos_dependencies"),
+        ("sos_events WHERE disaster_id=? AND parent_id=?", "ix_sos_children"),
+        ("sos_events WHERE disaster_id=? AND root_id=?", "ix_sos_chain"),
+        (
+            "incident_transitions WHERE disaster_id=? AND incident_id=? AND version=?",
+            "sqlite_autoindex_incident_transitions",
+        ),
     ]
     with engine.connect() as conn:
         for fragment, index in checks:

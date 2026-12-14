@@ -1,6 +1,7 @@
 """Bound incoming bytes (including chunked requests) before parsing any JSON."""
 
 import asyncio
+import json
 import sqlite3
 from uuid import uuid4
 
@@ -12,6 +13,12 @@ from backend.errors import Problem, error
 from backend.logs import record
 from backend.persistence.db import locked
 from backend.throttle import Limiter
+
+
+def unambiguous_json(pairs):
+    obj = dict(pairs)
+    # No schema accepts this sentinel. Batch validation rejects only the affected item.
+    return obj if len(obj) == len(pairs) else {"__duplicate_keys__": True}
 
 
 class Limits:
@@ -61,6 +68,24 @@ class Limits:
                 if not chunk.get("more_body"):
                     break
 
+            path = scope.get("path", "").rstrip("/")
+            if body and (
+                path == "/api/sync"
+                or path.endswith(
+                    (
+                        "/sos",
+                        "/delivery-observations",
+                        "/delivery-observations/recover",
+                        "/incident",
+                        "/state",
+                    )
+                )
+            ):
+                try:
+                    parsed = json.loads(body, object_pairs_hook=unambiguous_json)
+                    body = json.dumps(parsed, ensure_ascii=True).encode()
+                except (ValueError, RecursionError) as exc:
+                    raise Problem(422, "invalid_request") from exc
             replayed = False
 
             async def replay():
