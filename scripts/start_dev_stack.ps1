@@ -1,112 +1,138 @@
-<#
-.SYNOPSIS
-    Safe Windows PowerShell 5.1 startup helper for ResiliNet backend, workers, and optional frontend.
-.DESCRIPTION
-    Configures OneDrive-safe uv environment paths, initializes isolated local data directories without
-    deleting existing databases, applies Alembic migrations, seeds a new database if needed, provisions
-    persistent development Ed25519 signing keys when missing, and launches workers + FastAPI + optional Vite UI.
-#>
+# Local development only. No delete, reset, policy change or forced port cleanup.
 [CmdletBinding()]
 param(
-    [string]$DataDir = $(Join-Path $env:LOCALAPPDATA "ResiliNet\dev"),
-    [int]$BackendPort = 8000,
-    [int]$FrontendPort = 5173,
+    [ValidateSet("clean","demo")][string]$Mode = "clean",
+    [string]$DataDir = (Join-Path $env:LOCALAPPDATA "ResiliNet\dev"),
+    [string]$VenvDir = (Join-Path $env:LOCALAPPDATA "ResiliNet\venv-313"),
+    [string]$PythonExe,
+    [ValidateRange(1,65535)][int]$BackendPort = 8000,
+    [ValidateRange(1,65535)][int]$FrontendPort = 5173,
     [switch]$StartFrontend,
-    [switch]$CheckOnly
+    [switch]$InstallFrontend,
+    [switch]$CheckOnly,
+    [switch]$SmokeTest
 )
-
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$frontend = Join-Path $root "frontend"
+$owned = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+$prior = @{}
+foreach ($name in @("UV_PROJECT_ENVIRONMENT","UV_LINK_MODE","RESILINET_DB_PATH","RESILINET_SIGNING_KEY_DIR",
+        "RESILINET_DEMO_TOKEN","RESILINET_FIELD_PASSWORD","VITE_PROXY_API","VITE_DISASTER_ID")) {
+    $prior[$name] = [Environment]::GetEnvironmentVariable($name)
+}
 
-$RepoRoot = Split-Path -Parent $PSScriptRoot
-Push-Location $RepoRoot
-try {
-    if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-        throw "Required tool 'uv' not found on PATH."
-    }
-
-    $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA "ResiliNet\venv-313"
-    $env:UV_LINK_MODE = "copy"
-
-    $DbDir = Join-Path $DataDir "db"
-    $KeyDir = Join-Path $DataDir "keys"
-    New-Item -ItemType Directory -Force -Path $DbDir | Out-Null
-    New-Item -ItemType Directory -Force -Path $KeyDir | Out-Null
-
-    if (-not $env:RESILINET_DB_PATH) {
-        $env:RESILINET_DB_PATH = Join-Path $DbDir "resilinet.sqlite3"
-    }
-    if (-not $env:RESILINET_SIGNING_KEY_DIR) {
-        $env:RESILINET_SIGNING_KEY_DIR = $KeyDir
-    }
-    if (-not $env:RESILINET_CORS_ORIGINS) {
-        $env:RESILINET_CORS_ORIGINS = "[`"http://localhost:$FrontendPort`",`"http://127.0.0.1:$FrontendPort`"]"
-    }
-
-    $DbExists = Test-Path $env:RESILINET_DB_PATH
-    Write-Host "ResiliNet Windows dev setup:"
-    Write-Host "  RepoRoot   : $RepoRoot"
-    Write-Host "  VenvPath   : $env:UV_PROJECT_ENVIRONMENT"
-    Write-Host "  Database   : $env:RESILINET_DB_PATH (exists=$DbExists)"
-    Write-Host "  SigningDir : $env:RESILINET_SIGNING_KEY_DIR"
-
-    Write-Host "Checking Python environment and applying Alembic migrations..."
-    uv run --locked alembic upgrade head
-    if ($LASTEXITCODE -ne 0) { throw "alembic upgrade head failed ($LASTEXITCODE)" }
-
-    if (-not $DbExists -and -not $env:RESILINET_DEMO_TOKEN) {
-        $bytes = New-Object byte[] 24
-        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        $rng.GetBytes($bytes)
-        $rng.Dispose()
-        $env:RESILINET_DEMO_TOKEN = "demo" + ([BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
-        Write-Host "  Generated ephemeral RESILINET_DEMO_TOKEN for fresh local demo DB (not written to disk or printed)."
-    }
-
-    if ($env:RESILINET_DEMO_TOKEN) {
-        uv run --locked python -m backend.maintenance seed
-        if ($LASTEXITCODE -ne 0) { throw "maintenance seed failed ($LASTEXITCODE)" }
-    } elseif ($DbExists) {
-        Write-Host "  Existing database preserved; skipping seed because RESILINET_DEMO_TOKEN is not set."
-    }
-
-    $hasKey = uv run --locked python -c "from sqlalchemy import select; from backend.config import Settings; from backend.maintenance import DEMO_DISASTER; from backend.persistence.db import database; from backend.persistence.v8 import signing_key_metadata; s = Settings(); e = database(s); c = e.connect(); print('1' if c.scalar(select(signing_key_metadata.c.key_id).filter_by(disaster_id=DEMO_DISASTER, status='active')) else '0'); c.close()"
-    if ($LASTEXITCODE -ne 0) { throw "Failed checking signing key registry ($LASTEXITCODE)" }
-    if ($hasKey.Trim() -eq "0") {
-        uv run --locked python -m backend.maintenance provision-key cd5601cb-79ba-4cc4-91c0-7dcaeeee0001 --issuer-id resilinet-dev --reason local_dev_setup
-        if ($LASTEXITCODE -ne 0) { throw "provision-key failed ($LASTEXITCODE)" }
-    }
-
-    if ($CheckOnly) {
-        Write-Host "CheckOnly complete: migrations, database, and key provisioning verified."
-        exit 0
-    }
-
-    $procs = @()
-    try {
-        Write-Host "Starting intelligence worker and receipt signing worker..."
-        $procs += Start-Process -FilePath "uv" -ArgumentList @("run", "--locked", "python", "-m", "backend.worker", "--adapter", "backend.engine_adapter:analyze") -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
-        $procs += Start-Process -FilePath "uv" -ArgumentList @("run", "--locked", "python", "-m", "backend.receipt_worker") -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
-
-        if ($StartFrontend) {
-            if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-                throw "StartFrontend requested, but 'npm' was not found on PATH."
-            }
-            Write-Host "Starting Vite frontend on http://127.0.0.1:$FrontendPort ..."
-            $procs += Start-Process -FilePath "npm" -ArgumentList @("--prefix", "frontend", "run", "dev", "--", "--host", "127.0.0.1", "--port", "$FrontendPort") -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
-        }
-
-        Write-Host "Starting FastAPI server on http://127.0.0.1:$BackendPort (Ctrl+C stops workers & server)..."
-        uv run --locked uvicorn backend.main:app --host 127.0.0.1 --port $BackendPort
-    }
-    finally {
-        foreach ($p in $procs) {
-            if ($p -and -not $p.HasExited) {
-                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            }
-        }
+function Invoke-StackPython([string[]]$Arguments) {
+    & $python @Arguments
+    if ($LASTEXITCODE) { throw "Python failed. Check the preceding error and the Windows startup guide." }
+}
+function Start-StackChild([string]$Executable, [string]$Arguments, [string]$Directory) {
+    $child = Start-Process -FilePath $Executable -ArgumentList $Arguments -WorkingDirectory $Directory -WindowStyle Hidden -PassThru
+    $owned.Add($child)
+    return $child
+}
+function Assert-FreeStackPort([int]$Port) {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if ($listeners | Where-Object { $_.Port -eq $Port }) {
+        throw "Port $Port is occupied. Choose another -BackendPort or -FrontendPort."
     }
 }
-finally {
+
+Push-Location -LiteralPath $root
+try {
+    if ($env:RESILINET_ENVIRONMENT -and $env:RESILINET_ENVIRONMENT -ne "development") { throw "Development only." }
+    if ($SmokeTest -and $CheckOnly) { throw "Choose one of -SmokeTest and -CheckOnly." }
+    if (-not $CheckOnly) {
+        Assert-FreeStackPort $BackendPort
+        if ($StartFrontend) {
+            if ($BackendPort -eq $FrontendPort) { throw "Choose distinct ports." }
+            Assert-FreeStackPort $FrontendPort
+        }
+    }
+    if ($StartFrontend -or $InstallFrontend) {
+        $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        if ($InstallFrontend -or -not (Test-Path -LiteralPath (Join-Path $frontend "node_modules\vite\bin\vite.js"))) {
+            Push-Location -LiteralPath $frontend
+            try {
+                & npm.cmd ci --no-fund
+                if ($LASTEXITCODE) { throw "npm ci failed." }
+            } finally { Pop-Location }
+        }
+    }
+    if ($PythonExe) {
+        $python = (Resolve-Path -LiteralPath $PythonExe).Path
+    } else {
+        $env:UV_PROJECT_ENVIRONMENT = $VenvDir
+        $env:UV_LINK_MODE = "copy"
+        & uv sync --locked --group browser
+        if ($LASTEXITCODE) { throw "Install uv and a supported Python 3.13 build, or use -PythonExe with installed dependencies." }
+        $python = (Resolve-Path -LiteralPath (Join-Path $VenvDir "Scripts\python.exe")).Path
+    }
+    $folder = Join-Path $DataDir $Mode
+    $env:RESILINET_DB_PATH = Join-Path $folder "stack.sqlite3"
+    $env:RESILINET_SIGNING_KEY_DIR = Join-Path $folder "keys"
+    if ($env:RESILINET_SIGNING_ACTIVE_KEY_ID) { throw "Clear the signing-key override before using this isolated stack." }
+    Invoke-StackPython @("-c","import sys,sqlite3; print(sys.version.split()[0], sqlite3.sqlite_version); sys.exit(0 if sys.version_info[:2]==(3,13) else 'Python 3.13 required')")
+    if ($Mode -eq "demo") {
+        $env:VITE_DISASTER_ID = "cd5601cb-79ba-4cc4-91c0-7dcaeeee0001"
+        if ($env:RESILINET_DEMO_TOKEN -cnotmatch '^[a-zA-Z0-9]{32,256}$' -or
+            $env:RESILINET_FIELD_PASSWORD -cnotmatch '^[a-zA-Z0-9]{32,256}$' -or
+            $env:RESILINET_DEMO_TOKEN -ceq $env:RESILINET_FIELD_PASSWORD) {
+            throw "Set distinct RESILINET_DEMO_TOKEN and RESILINET_FIELD_PASSWORD as documented."
+        }
+    }
+    Invoke-StackPython @("-m","alembic","upgrade","head")
+    Invoke-StackPython @("-m","alembic","current","--check-heads")
+    if ($Mode -eq "demo") {
+        Invoke-StackPython @("-m","backend.exercise","--ensure")
+    }
+    $env:RESILINET_DEMO_TOKEN = $null
+    $env:RESILINET_FIELD_PASSWORD = $null
+    if ($CheckOnly) { Write-Host "Setup checked ($Mode)."; return }
+    $api = "http://127.0.0.1:$BackendPort"
+    $server = Start-StackChild $python "-m uvicorn backend.main:app --host 127.0.0.1 --port $BackendPort --no-access-log" $root
+    $null = Start-StackChild $python "-m backend.worker --adapter backend.engine_adapter:analyze" $root
+    $null = Start-StackChild $python "-m backend.receipt_worker" $root
+    if ($StartFrontend) {
+        $env:VITE_PROXY_API = $api
+        if (-not $env:VITE_DISASTER_ID) { Write-Warning "No VITE_DISASTER_ID. The clean frontend uses the prototype until configured." }
+        $null = Start-StackChild $node "node_modules/vite/bin/vite.js --host 127.0.0.1 --port $FrontendPort --strictPort" $frontend
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    do {
+        if ($owned | Where-Object { $_.HasExited }) { throw "A stack process exited during startup." }
+        try {
+            $health = Invoke-RestMethod -Uri "$api/api/health/dependencies" -TimeoutSec 3
+            $ok = $health.ready -and $health.worker -eq "ready" -and $health.receipt_worker -eq "ready"
+            if ($Mode -eq "demo") { $ok = $ok -and $health.signing -eq "ready" }
+            if ($ok -and $StartFrontend) {
+                $web = "http://127.0.0.1:$FrontendPort"
+                $ok = (Invoke-RestMethod "$web/api/health/live" -TimeoutSec 3).status -eq "alive"
+                $ok = $ok -and (Invoke-WebRequest "$web/" -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200
+            }
+            if ($ok) { break }
+        } catch { $ok = $false }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (-not $ok) { throw "Startup readiness deadline exceeded." }
+    Write-Host "Ready ($Mode) $api, both worker heartbeats present, signing $($health.signing)"
+    if ($StartFrontend) { Write-Host "Frontend and API proxy ready $web" }
+    if ($SmokeTest) { return }
+    Write-Host "Press Ctrl+C in this terminal to stop this stack."
+    while (-not $server.HasExited) {
+        if ($owned | Where-Object { $_.HasExited }) { throw "A stack process stopped." }
+        Start-Sleep -Seconds 1
+    }
+    if ($server.ExitCode) { throw "Backend stopped unexpectedly." }
+} finally {
+    $owned.Reverse()
+    foreach ($proc in $owned) {
+        if (-not $proc.HasExited) {
+            try { $proc.Kill(); $null = $proc.WaitForExit(5000) } catch { Write-Warning "Check child PID $($proc.Id)" }
+        }
+        $proc.Dispose()
+    }
+    foreach ($name in $prior.Keys) { [Environment]::SetEnvironmentVariable($name, $prior[$name]) }
     Pop-Location
 }
