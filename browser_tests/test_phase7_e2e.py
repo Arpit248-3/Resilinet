@@ -187,6 +187,13 @@ def test_phase7_gps_unseen_ai_map_and_restart_durability(live_env):
 
     # Link all 3 unseen reports into a new incident and run worker analysis on the grouped incident
     coord.get_by_text("Report evidence (3)").click()
+    has(coord, "Processing: completed")
+    has(coord, "Emergency review cue")
+    has(coord, "Received ")
+    has(coord, "Emergency summary and resource categories require incident triage or authorized report preview.")
+    body_text = coord.locator("body").inner_text()
+    assert "Four people are trapped upstairs" not in body_text
+    assert "12.9125" not in body_text
     coord.get_by_role("button", name="Create incident").first.click()
     has(coord, "1 reports")
     for target_count in (2, 3):
@@ -199,7 +206,7 @@ def test_phase7_gps_unseen_ai_map_and_restart_durability(live_env):
 
     coord.get_by_role("button", name="Refresh", exact=True).click()
     coord.get_by_role("button", name="Inspect AI intelligence").first.click()
-    has(coord, "Provenance: sos-en-v1 / source-decay-v1")
+    has(coord, "Provenance: sos-en-v2 / source-decay-v1")
     has(coord, "Need: rescue")
     has(coord, "Need: water")
     has(coord, "Need: medical")
