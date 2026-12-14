@@ -72,6 +72,7 @@ class SOS(V1):
     occurred_at: ClientTime | None = None
     affected_people: StrictInt | None = Field(None, ge=0, le=10000000)
     location: Location | None = None
+    zone_id: UUID | None = None
     corrects_event_id: UUID | None = None
     expected_version: StrictInt | None = Field(None, ge=1, le=31)
 
@@ -148,6 +149,33 @@ class ErrorDetail(Model):
     code: str
     message: str
     correlation_id: UUID
+
+
+class ReportLocationView(Model):
+    latitude: float | None = None
+    longitude: float | None = None
+    accuracy_m: float | None = None
+    source: Literal["gps", "manual", "network", "unknown"] = "unknown"
+    captured_at: datetime | None = None
+    landmark: str | None = None
+    zone_id: UUID | None = None
+
+
+class ReportDetailView(V1):
+    event_id: UUID
+    disaster_id: UUID
+    text: str
+    occurred_at: datetime | None = None
+    captured_at: datetime
+    received_at: datetime
+    affected_people: int | None = None
+    clock_suspect: bool
+    corrects_event_id: UUID | None = None
+    location_status: Literal["reported", "unavailable"]
+    location: ReportLocationView | None = None
+    processing_status: str | None = None
+    dependency_state: str | None = None
+    incident_id: UUID | None = None
 
 
 class ErrorResponse(V1):

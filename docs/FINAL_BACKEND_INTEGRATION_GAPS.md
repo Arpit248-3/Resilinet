@@ -8,8 +8,9 @@
 
 ## Summary Distinction: Existing OpenAPI v0.1 Contracts vs. Proposed Extensions
 
-| Category | Features |
+| **Category** | Features |
 | --- | --- |
+| **Phase H1–H12 Resolution Update (`feat/backend-final`, `HEAD = 0009`)** | **Completed & verified on hardened `/api/*` + `/api/disasters/{disaster_id}/*` namespace (`110` OpenAPI paths, `75` app tables):** live arbitrary SOS inspection (`POST .../intelligence/analyze`), live custom simulation sandbox (`POST .../simulation/run`), structured citizen GPS (`report_locations` + `GET .../reports/{event_id}` + incident centroids), responder mission lifecycle (`/missions`, `/acknowledge`, `/mission-status`), availability & consented foreground GPS telemetry (`/responders/*`, `since` dashboard freshness), and multi-vertex road polylines + `/roads/nearest`. Legacy `/api/v1/*` routes remain intentionally unimplemented (except compatibility `GET /api/v1/health`). Physical Android handset live E2E remains pending Arpit device run; P2 media attachment uploads remain deferred per scope priority. |
 | **A. Already Contracted in `contracts/openapi.yaml` (v0.1) — Awaiting `backend/` Handlers Only** | `POST /api/v1/auth/token`, `POST /api/v1/sync/events` (`report.created`, `road.status_reported`, `delivery.recorded`), `GET /api/v1/reports/{id}`, `PATCH /api/v1/reports/{id}/triage`, `GET /api/v1/incident/snapshot`, `GET /api/v1/allocations/recommendations`, `GET/POST /api/v1/inventory/reservations`, `POST .../release`, `POST /api/v1/routes/calculate`, `GET /api/v1/deliveries/{id}`, `GET /api/v1/signing-keys/{id}` |
 | **B. Proposed Shared Contract Extensions Required Beyond v0.1 (Both Developers Must Approve)** | Live arbitrary SOS NLP inspection, evidence reassessment endpoint, dynamic/incomplete priority reassessment endpoint, silent-zone reassessment endpoint, arbitrary live custom simulation endpoint, structured GPS coordinates (`lat`, `lng`, `accuracy_m`, `captured_at`) on synced reports, responder availability & mission assignment/status transitions, and responder foreground GPS telemetry |
 

@@ -46,6 +46,7 @@ from backend.persistence.v7 import (
     road_nodes,
     route_records,
 )
+from backend.persistence.v9 import assignment_mission_states
 from backend.requests import Command, Version
 from backend.schemas import V1, ClientTime, Model
 from backend.security import authorize, member, reading
@@ -1805,6 +1806,16 @@ def _execute_lines(
                 updated_at=at,
             )
         )
+        s.execute(
+            assignment_mission_states.insert().values(
+                disaster_id=scope,
+                assignment_id=aid,
+                owner_user_id=assignee,
+                mission_status="assigned",
+                version=1,
+                updated_at=at,
+            )
+        )
         merged_by_stock: dict[str, dict] = {}
         for meta, take_qty, sid, lot_takes in inc_lines:
             _append_ledger(
@@ -2403,6 +2414,28 @@ def _update_assignment_lifecycle(
     s.execute(
         update(assignment_states).filter_by(disaster_id=scope, assignment_id=aid).values(**vals)
     )
+    mission_target = {
+        "fully_delivered": "completed",
+        "cancelled": "cancelled",
+        "failed": "cancelled",
+        "returned": "cancelled",
+        "reconciliation_required": "reconciliation_required",
+    }.get(lifecycle)
+    if mission_target is not None:
+        ms_vals: dict[str, object] = {
+            "mission_status": mission_target,
+            "version": assignment_mission_states.c.version + 1,
+            "updated_at": at,
+        }
+        if mission_target == "completed":
+            ms_vals["completed_at"] = at
+        if reason is not None:
+            ms_vals["last_note"] = reason[:512]
+        s.execute(
+            update(assignment_mission_states)
+            .filter_by(disaster_id=scope, assignment_id=aid)
+            .values(**ms_vals)
+        )
 
 
 def pickup_assignment(

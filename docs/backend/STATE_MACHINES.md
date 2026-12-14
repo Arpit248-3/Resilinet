@@ -183,3 +183,28 @@ Signing Key Lifecycle:
 Only an explicit confirmation can promote an offline observation. A rejected review cannot be promoted. For assignments with custody records, partial fulfillment and resolution count only current validated quantities tied to independently verified owner events. Distinct partial deliveries can add together. Legacy reports without custody retain the conservative maximum per task and resource.
 
 Corrected or reversed events cannot support new transitions. The checker flags any existing partial or resolved state relying on obsolete evidence. A coordinator must reassess or reopen the incident. The next transition removes stale references and preserves earlier history. A replacement starts in `needs_review`. See the [review procedure](RECONCILIATION.md).
+
+## Responder mission lifecycle & location-sharing state machines (0009, `backend/responders.py`)
+
+```
+Responder Mission Status (`assignment_mission_states`, separate from custody):
+  assigned ──(POST /acknowledge)──► acknowledged ──(POST /mission-status: en_route + route safety gate)──► en_route ──(POST /mission-status: arrived)──► arrived
+     │                                   │                                                                     │                                            │
+     └────(cancel / fail / return)───────┴─────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────┴──► cancelled
+     └────(coordinator reassign)─────────── resets active non-terminal state back to assigned for new owner_user_id
+     └────(fully_delivered custody)──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────► completed
+     └────(reconciliation_required custody)──────────────────────────────────────────────────────────────────────────────────────────────────────────────────► reconciliation_required
+
+Foreground Location Sharing (`responder_profiles`):
+  unavailable ──(POST /location-sharing/start)──► active ──(POST /location-sharing/stop)──► stopped
+                                                     ▲                                         │
+                                                     └───────(POST /location-sharing/start)────┘
+
+Position Freshness (`classify_position_status` against min(observed_at, received_at)):
+  - No coordinates & stopped ──► sharing_stopped
+  - No coordinates otherwise ──► unavailable
+  - Coordinates & stopped    ──► sharing_stopped
+  - Active & age <= 120s     ──► fresh
+  - Active & 120s < age <= 300s ──► stale
+  - Active & age > 300s      ──► last_known
+```

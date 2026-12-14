@@ -17,6 +17,7 @@ from backend.persistence.v2 import assignments, inventory, plans, resources
 from backend.persistence.v3 import changes, commands
 from backend.persistence.v5 import allocation_plan_states, zone_assessments
 from backend.persistence.v6 import allocation_plan_contexts
+from backend.persistence.v9 import assignment_mission_states
 from backend.requests import Changed
 from backend.security import authorize, digest, member
 from backend.service import trace
@@ -121,11 +122,35 @@ def reassign(s, scope, actor, entity, item):
             previous_version=task.version,
         )
     )
+    at = stamp(now())
     s.execute(
         update(assignments)
         .filter_by(disaster_id=scope, assignment_id=entity)
-        .values(user_id=target, version=task.version + 1, updated_at=stamp(now()))
+        .values(user_id=target, version=task.version + 1, updated_at=at)
     )
+    ms = s.execute(
+        select(assignment_mission_states).filter_by(disaster_id=scope, assignment_id=entity)
+    ).first()
+    if ms:
+        reset_status = (
+            "assigned"
+            if ms.mission_status in ("assigned", "acknowledged", "en_route", "arrived")
+            else ms.mission_status
+        )
+        s.execute(
+            update(assignment_mission_states)
+            .filter_by(disaster_id=scope, assignment_id=entity)
+            .values(
+                owner_user_id=target,
+                mission_status=reset_status,
+                acknowledged_at=None if reset_status == "assigned" else ms.acknowledged_at,
+                en_route_at=None if reset_status == "assigned" else ms.en_route_at,
+                arrived_at=None if reset_status == "assigned" else ms.arrived_at,
+                last_note="reassigned",
+                version=ms.version + 1,
+                updated_at=at,
+            )
+        )
     return task.version + 1
 
 

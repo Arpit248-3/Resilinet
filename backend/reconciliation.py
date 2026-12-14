@@ -111,6 +111,19 @@ CHECKS = {
     left join memberships m using(disaster_id,user_id) where t.disaster_id=:d and
     (m.user_id is null or not exists (select 1 from audit_events a where a.disaster_id=:d
     and a.user_id=t.user_id and a.entity_id=t.incident_id and a.action='incident.'||t.status))""",
+    "mission_owner": """select m.assignment_id from assignment_mission_states m
+    join assignments a using(disaster_id,assignment_id) where m.disaster_id=:d
+    and (m.owner_user_id is null or m.owner_user_id<>a.user_id)""",
+    "mission_terminal_mismatch": """select m.assignment_id from assignment_mission_states m
+    join assignment_states s using(disaster_id,assignment_id) where m.disaster_id=:d and
+    ((s.lifecycle_status='fully_delivered' and m.mission_status<>'completed') or
+     (s.lifecycle_status in ('cancelled','failed','returned') and m.mission_status<>'cancelled'))""",
+    "telemetry_window_bounds": """select user_id from responder_telemetry_events
+    where disaster_id=:d group by user_id having count(*)>50""",
+    "sharing_stopped_missing_ts": """select user_id from responder_profiles
+    where disaster_id=:d and sharing_status='stopped' and sharing_stopped_at is null""",
+    "telemetry_future_observed": """select event_id from responder_telemetry_events
+    where disaster_id=:d and julianday(observed_at)-julianday(received_at)>(120.0/86400.0)""",
 }
 
 

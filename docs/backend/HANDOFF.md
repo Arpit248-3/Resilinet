@@ -2,7 +2,7 @@
 
 ## Integrated application · 14 December 2026
 
-Use `integration/full-system`. This revision joins Himanshu's backend through `75f4905` (with Stage 9 integration in `647a411`, delivery/incident edge-case hardening in `aa87b05`, and final verification/tamper checks on top of merged `origin/feat/arpit-development`) and Arpit's development history through `68428e3` (note: Arpit's separate experimental `origin/feat/arpit-preintegration` `8043063` `/api/v1` responder draft was inspected and kept unmerged). See the [verification report](FINAL_VERIFICATION.md), [operational API](INTEGRATION_CONTRACTS.md) and [consistency checks](RECONCILIATION.md). The earlier prototype documents and frozen YAML describe a separate exercise.
+Use `integration/full-system` for the Stage 9 milestone, or `feat/backend-final` for completed Phases H1–H12 (`0009 (head)`, `75` app tables, `110` OpenAPI paths, [`docs/BACKEND_FINAL_HANDOFF.md`](../BACKEND_FINAL_HANDOFF.md), [`docs/FINAL_FRONTEND_BACKEND_CONTRACT.md`](../FINAL_FRONTEND_BACKEND_CONTRACT.md), and `scripts/start_dev_stack.ps1` / [`docs/WINDOWS_INTEGRATION_STARTUP.md`](../WINDOWS_INTEGRATION_STARTUP.md)). This baseline joins Himanshu's hardened backend with Arpit's development history (`68428e3`) while keeping `origin/feat/arpit-preintegration` (`8043063`) experimental `/api/v1` drafts unmerged. See the [verification report](FINAL_VERIFICATION.md), [operational API](INTEGRATION_CONTRACTS.md) and [consistency checks](RECONCILIATION.md). The earlier prototype documents and frozen YAML describe a separate exercise.
 
 ### Start a new synthetic drill
 

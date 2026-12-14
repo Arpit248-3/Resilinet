@@ -17,7 +17,9 @@ from backend import (
     hazards_routes,
     incidents,
     inventory_routes,
+    live_routes,
     reconciliation,
+    responder_routes,
     service,
     synchronization,
 )
@@ -28,7 +30,15 @@ from backend.http import Limits
 from backend.integrations import Probes, component
 from backend.persistence.db import database, ready
 from backend.router import errors, router
-from backend.schemas import SOS, Ack, GroupChange, GroupResult, Health, PrivateStatus
+from backend.schemas import (
+    SOS,
+    Ack,
+    GroupChange,
+    GroupResult,
+    Health,
+    PrivateStatus,
+    ReportDetailView,
+)
 from backend.security import OptionalIdentity, Required, digest
 from backend.throttle import Limiter
 
@@ -75,6 +85,8 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     api.include_router(inventory_routes.router)
     api.include_router(hazards_routes.router)
     api.include_router(delivery_routes.router)
+    api.include_router(responder_routes.router)
+    api.include_router(live_routes.router)
     api.state.engine_runner = BoundedEngineRunner(settings.engine_concurrency)
     api.state.sync_slots = BoundedSemaphore(settings.sync_concurrency)
     api.state.settings = settings
@@ -171,6 +183,19 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         if ack.status == "duplicate":
             response.status_code = 200
         return ack
+
+    @api.get(
+        "/api/disasters/{disaster_id}/reports/{event_id}",
+        response_model_exclude_none=True,
+        responses=errors,
+    )
+    @api.get(
+        "/api/reports/{event_id}",
+        response_model_exclude_none=True,
+        responses=errors,
+    )
+    def report_detail(disaster_id: UUID, event_id: UUID, identity: Required) -> ReportDetailView:
+        return service.get_report_detail(engine, str(disaster_id), str(event_id), identity)
 
     @api.get(
         "/api/disasters/{disaster_id}/reports/{event_id}/status",

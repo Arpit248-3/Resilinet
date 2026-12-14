@@ -41,6 +41,7 @@ from backend.persistence.v7 import (
     route_recalculation_jobs,
     route_records,
 )
+from backend.persistence.v9 import road_edge_geometries
 from backend.requests import Command
 from backend.schemas import V1, AwareDatetime, Confidence, Model
 from backend.security import authorize, reading
@@ -735,6 +736,74 @@ def _validate_route_review(snapshot: RouteSnapshot, review) -> ValidatedRouteOut
     )
 
 
+def _expand_route_geometry_tx(
+    s, scope: str, outcome: ValidatedRouteOutcome
+) -> list[dict[str, float]]:
+    """Expand feasible route geometry with stored multi-vertex road polylines when available."""
+    if (
+        outcome.status != "feasible"
+        or not outcome.road_ids
+        or len(outcome.path_node_ids) != len(outcome.road_ids) + 1
+    ):
+        return list(outcome.geometry)
+    geom_rows = {
+        g.road_id: g.polyline_json
+        for g in s.execute(
+            select(road_edge_geometries.c.road_id, road_edge_geometries.c.polyline_json)
+            .filter_by(disaster_id=scope)
+            .where(
+                road_edge_geometries.c.road_id.in_(list(outcome.road_ids)),
+                road_edge_geometries.c.polyline_json.isnot(None),
+            )
+        ).all()
+    }
+    if not geom_rows:
+        return list(outcome.geometry)
+    edges_map = {
+        e.road_id: e
+        for e in s.execute(
+            select(road_edges)
+            .filter_by(disaster_id=scope)
+            .where(road_edges.c.road_id.in_(list(outcome.road_ids)))
+        ).all()
+    }
+    nodes_map = {
+        n.node_id: n
+        for n in s.execute(
+            select(road_nodes)
+            .filter_by(disaster_id=scope)
+            .where(road_nodes.c.node_id.in_(list(outcome.path_node_ids)))
+        ).all()
+    }
+    stitched: list[dict[str, float]] = []
+    for idx, rid in enumerate(outcome.road_ids):
+        u, v = outcome.path_node_ids[idx], outcome.path_node_ids[idx + 1]
+        raw_poly = geom_rows.get(rid)
+        if raw_poly:
+            pts = json.loads(raw_poly)
+            edge = edges_map.get(rid)
+            if edge and u == edge.destination_node_id and v == edge.source_node_id:
+                pts = list(reversed(pts))
+        else:
+            pts = []
+            for nid in (u, v):
+                nd = nodes_map.get(nid)
+                if nd and nd.latitude is not None and nd.longitude is not None:
+                    pts.append({"latitude": float(nd.latitude), "longitude": float(nd.longitude)})
+        for pt in pts:
+            if stitched:
+                prev = stitched[-1]
+                if (
+                    abs(prev["latitude"] - pt["latitude"]) < 1e-9
+                    and abs(prev["longitude"] - pt["longitude"]) < 1e-9
+                ):
+                    continue
+            stitched.append(
+                {"latitude": float(pt["latitude"]), "longitude": float(pt["longitude"])}
+            )
+    return stitched or list(outcome.geometry)
+
+
 def commit_route_result(
     engine,
     scope: str,
@@ -784,6 +853,7 @@ def commit_route_result(
         )
         record_status = "superseded" if stale_race else outcome.status
         superseded_ref = rs.current_route_id if (stale_race and rs) else None
+        route_geometry = _expand_route_geometry_tx(s, scope, outcome)
 
         s.execute(
             v2_routes.insert().values(
@@ -824,7 +894,7 @@ def commit_route_result(
                 requires_manual_review=int(outcome.requires_manual_review),
                 path_node_ids_json=json.dumps(list(outcome.path_node_ids)),
                 road_ids_json=json.dumps(list(outcome.road_ids)),
-                geometry_json=json.dumps(list(outcome.geometry)),
+                geometry_json=json.dumps(route_geometry),
                 distance_m=outcome.distance_m,
                 travel_time_s=outcome.travel_time_s,
                 uncertainty_json=json.dumps(outcome.uncertainty),

@@ -1,7 +1,8 @@
 """All public mutating operations run inside one request-local transaction."""
 
+import json
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import Engine, select, update
@@ -23,10 +24,19 @@ from backend.persistence.v1 import (
     reports,
     users,
 )
-from backend.persistence.v2 import assignments
+from backend.persistence.v2 import assignments, zones
 from backend.persistence.v3 import capabilities
 from backend.persistence.v4 import events, transitions
-from backend.schemas import SOS, Ack, GroupChange, GroupResult, PrivateStatus
+from backend.persistence.v9 import report_locations
+from backend.schemas import (
+    SOS,
+    Ack,
+    GroupChange,
+    GroupResult,
+    PrivateStatus,
+    ReportDetailView,
+    ReportLocationView,
+)
 from backend.security import Identity, authorize, digest, reading
 
 
@@ -119,6 +129,100 @@ def private_status(engine, scope, event, identity, secret, *, details=False):
         )
 
 
+def _parse_iso(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def get_report_detail(
+    engine: Engine, scope: str, event: str, identity: Identity
+) -> ReportDetailView:
+    """Return authorized structured SOS and citizen location detail within disaster scope."""
+    with reading(engine) as s:
+        actor = authorize(s, scope, identity)
+        rl = report_locations
+        row = s.execute(
+            select(
+                reports.c.disaster_id,
+                reports.c.event_id,
+                reports.c.user_id,
+                reports.c.original_json,
+                reports.c.occurred_at,
+                reports.c.captured_at,
+                reports.c.received_at,
+                reports.c.clock_suspect,
+                reports.c.latitude,
+                reports.c.longitude,
+                reports.c.accuracy_m,
+                rl.c.latitude.label("rl_lat"),
+                rl.c.longitude.label("rl_lon"),
+                rl.c.accuracy_m.label("rl_acc"),
+                rl.c.location_source.label("rl_source"),
+                rl.c.location_captured_at.label("rl_cap"),
+                rl.c.landmark.label("rl_landmark"),
+                rl.c.zone_id.label("rl_zone_id"),
+                rl.c.recorded_at.label("rl_recorded"),
+            )
+            .select_from(
+                reports.outerjoin(
+                    rl,
+                    (rl.c.disaster_id == reports.c.disaster_id)
+                    & (rl.c.event_id == reports.c.event_id),
+                )
+            )
+            .where(reports.c.disaster_id == scope, reports.c.event_id == event)
+        ).first()
+        if not row or (actor.role != "coordinator" and row.user_id != actor.user):
+            raise Problem(404, "not_found")
+        original = json.loads(row.original_json)
+        orig_loc = original.get("location") or {}
+        lat = row.rl_lat if row.rl_lat is not None else row.latitude
+        lon = row.rl_lon if row.rl_lon is not None else row.longitude
+        acc = row.rl_acc if row.rl_acc is not None else row.accuracy_m
+        source = row.rl_source or orig_loc.get("source") or "unknown"
+        cap = _parse_iso(row.rl_cap) if row.rl_cap else _parse_iso(orig_loc.get("captured_at"))
+        landmark = row.rl_landmark if row.rl_landmark is not None else orig_loc.get("landmark")
+        zone_raw = row.rl_zone_id or original.get("zone_id")
+        loc_view = None
+        if row.rl_recorded is not None or lat is not None or orig_loc or zone_raw:
+            loc_view = ReportLocationView(
+                latitude=lat,
+                longitude=lon,
+                accuracy_m=acc,
+                source=source,
+                captured_at=cap,
+                landmark=landmark,
+                zone_id=UUID(zone_raw) if zone_raw else None,
+            )
+        entry = dependencies.lookup(s, scope, event)
+        state = s.scalar(
+            select(jobs.c.status)
+            .filter_by(disaster_id=scope, event_id=event)
+            .order_by(jobs.c.input_version.desc())
+            .limit(1)
+        )
+        proc = "blocked" if entry and entry.status == "pending_dependency" else state
+        link = current_link(s, scope, entry.root_id) if entry and entry.root_id else None
+        return ReportDetailView(
+            schema_version=1,
+            event_id=UUID(row.event_id),
+            disaster_id=UUID(row.disaster_id),
+            text=original.get("text", ""),
+            occurred_at=_parse_iso(row.occurred_at),
+            captured_at=datetime.fromisoformat(row.captured_at),
+            received_at=datetime.fromisoformat(row.received_at),
+            affected_people=original.get("affected_people"),
+            clock_suspect=bool(row.clock_suspect),
+            corrects_event_id=(
+                UUID(original["corrects_event_id"]) if original.get("corrects_event_id") else None
+            ),
+            location_status="reported" if lat is not None and lon is not None else "unavailable",
+            location=loc_view,
+            processing_status=proc,
+            dependency_state=entry.status if entry else None,
+            incident_id=UUID(link.incident_id) if link and link.incident_id else None,
+        )
+
+
 def trace(session, scope, action, entity, correlation, user=None):
     session.execute(
         audit.insert().values(
@@ -202,6 +306,10 @@ def ingest(
         else:
             if item.corrects_event_id and not identity and not secret:
                 raise Problem(401, "unauthorized")
+            if item.zone_id and not session.scalar(
+                select(zones.c.zone_id).filter_by(disaster_id=scope, zone_id=str(item.zone_id))
+            ):
+                raise Problem(422, "invalid_zone")
             dependencies.validate_reference(
                 session, scope, item, user, digest(secret) if secret else None, at
             )
@@ -225,6 +333,23 @@ def ingest(
                     accuracy_m=loc.accuracy_m if loc else None,
                 )
             )
+            if loc or item.zone_id:
+                session.execute(
+                    report_locations.insert().values(
+                        disaster_id=scope,
+                        event_id=event,
+                        latitude=loc.latitude if loc else None,
+                        longitude=loc.longitude if loc else None,
+                        accuracy_m=loc.accuracy_m if loc else None,
+                        location_source=loc.source if loc else "unknown",
+                        location_captured_at=(
+                            loc.captured_at.isoformat() if loc and loc.captured_at else None
+                        ),
+                        landmark=loc.landmark if loc else None,
+                        zone_id=str(item.zone_id) if item.zone_id else None,
+                        recorded_at=at,
+                    )
+                )
             session.execute(events.insert().values(**values))
             job = enqueue(session, settings, scope, event, 1, at)
             if not identity:
