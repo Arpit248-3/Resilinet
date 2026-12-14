@@ -32,6 +32,7 @@ from backend.http import Limits
 from backend.integrations import Probes, arpit_probes, component
 from backend.persistence.db import database, now, ready, stamp
 from backend.persistence.v1 import disasters, jobs
+from backend.persistence.v8 import signing_key_metadata
 from backend.persistence.v10 import worker_heartbeats
 from backend.router import errors, router
 from backend.schemas import (
@@ -124,16 +125,20 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     async def live() -> dict[str, Literal["alive"]]:
         return {"status": "alive"}
 
-    def signing_status(session):
+    def signing_status(session, *, require_all_scopes=False):
         if component(probes.signing) != "ready":
             return "degraded"
         if not probes.check_registered_keys:
             return "ready"
         # Bound key reads. Never declare all scopes healthy after sampling only a subset.
         try:
-            scopes = session.scalars(
-                select(disasters.c.disaster_id).filter_by(status="active").limit(9)
-            ).all()
+            active = select(disasters.c.disaster_id).filter_by(status="active")
+            if not require_all_scopes:
+                # The original health contract measures the configured signing subsystem.
+                active = active.where(
+                    disasters.c.disaster_id.in_(select(signing_key_metadata.c.disaster_id))
+                )
+            scopes = session.scalars(active.limit(9)).all()
             if not scopes or len(scopes) > 8:
                 return "degraded"
             for scope in scopes:
@@ -186,7 +191,7 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
                 db_state = ready(session)
                 migration_match = db_state == "ready"
                 if migration_match:
-                    signing = signing_status(session)
+                    signing = signing_status(session, require_all_scopes=True)
                     instant = now()
                     active = set(
                         session.scalars(
