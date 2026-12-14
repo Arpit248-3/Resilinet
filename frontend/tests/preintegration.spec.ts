@@ -53,10 +53,13 @@ test('pre-integration API isolation, GPS bounds, and bounded responder telemetry
 test('geographic street corridor renders ODbL attribution and disables external OSM tiles offline', async ({
   page,
   context,
+  baseURL,
 }) => {
+  if (!baseURL) throw new Error('Playwright must supply the approved preview origin')
+  const origin = new URL(baseURL).origin
   const external: string[] = []
   page.on('request', (r) => {
-    if (/^https?:/.test(r.url()) && !r.url().startsWith('http://127.0.0.1:4178/')) external.push(r.url())
+    if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== origin) external.push(r.url())
   })
   await page.goto('/#command')
   await page.getByRole('button', { name: 'Switch to WGS84 geographic view' }).click()
