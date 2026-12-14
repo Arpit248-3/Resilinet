@@ -25,7 +25,7 @@ from backend.integrations import (
     PermanentFailure,
 )
 from backend.logs import record
-from backend.persistence.db import database, now, stamp, write
+from backend.persistence.db import database, now, stamp, worker_heartbeat, write
 from backend.persistence.v1 import analyses, assessments, incidents, jobs, links, reports
 from backend.persistence.v2 import assignments, inventory
 from backend.persistence.v4 import events, transitions
@@ -159,8 +159,10 @@ def _load_snapshot(
         p_sos = SOS.model_validate_json(p.original_json)
         p_lat = p.rl_lat if p.rl_lat is not None else p.latitude
         p_lon = p.rl_lon if p.rl_lon is not None else p.longitude
-        p_landmark = p.rl_landmark if p.rl_landmark is not None else (
-            p_sos.location.landmark if p_sos.location else None
+        p_landmark = (
+            p.rl_landmark
+            if p.rl_landmark is not None
+            else (p_sos.location.landmark if p_sos.location else None)
         )
         p_src = p.rl_source or (p_sos.location.source if p_sos.location else None)
         peers.append(
@@ -632,8 +634,12 @@ def process_one(engine: Engine, settings: Settings, worker_id: str, analyzer: An
 def run(settings: Settings, analyzer: Analyzer, *, once=False):
     engine = database(settings)
     worker = str(uuid4())
+    next_beat = 0
     while True:
         try:
+            if not once and time.monotonic() >= next_beat:
+                worker_heartbeat(engine, "analysis")
+                next_beat = time.monotonic() + 10
             worked = process_one(engine, settings, worker, analyzer)
         except (SQLAlchemyError, OSError):
             record("worker.storage_error", uuid4())

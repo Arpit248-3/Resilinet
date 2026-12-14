@@ -63,6 +63,12 @@ def arpit_probes() -> "Probes":
             _can_import("cryptography.hazmat.primitives.asymmetric.ed25519", "Ed25519PrivateKey")
             and _can_import("rfc8785", "dumps")
         ),
+        decision_engine=lambda: (
+            _can_import("decision_engine", "Phase2Engine")
+            and _can_import("decision_engine.allocation", "plan_allocations")
+        ),
+        check_registered_keys=True,
+        simulation=lambda: _can_import("decision_engine.orchestrator", "run_live_simulation"),
     )
 
 
@@ -71,3 +77,6 @@ class Probes:
     intelligence: Callable[[], bool] | None = None
     routing: Callable[[], bool] | None = None
     signing: Callable[[], bool] | None = None
+    decision_engine: Callable[[], bool] | None = None
+    simulation: Callable[[], bool] | None = None
+    check_registered_keys: bool = False

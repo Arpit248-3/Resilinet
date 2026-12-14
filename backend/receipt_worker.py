@@ -7,14 +7,15 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import Engine, and_, func, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.config import Settings
 from backend.integrations import PermanentFailure
 from backend.logs import record
-from backend.persistence.db import database, now, stamp, write
+from backend.persistence.db import database, now, stamp, worker_heartbeat, write
 from backend.persistence.v2 import receipts, resources
 from backend.persistence.v8 import (
     delivery_corrections,
@@ -504,9 +505,19 @@ def main():
     args = parser.parse_args()
     settings = Settings()
     engine = database(settings)
+    next_beat = 0
     try:
         while True:
-            did_work = process_one_receipt(engine, settings, args.worker_id)
+            try:
+                if not args.once and time.monotonic() >= next_beat:
+                    worker_heartbeat(engine, "receipt")
+                    next_beat = time.monotonic() + 10
+                did_work = process_one_receipt(engine, settings, args.worker_id)
+            except (SQLAlchemyError, OSError):
+                if args.once:
+                    raise SystemExit(1) from None
+                record("receipt_worker.storage_error", uuid4())
+                did_work = False
             if args.once and not did_work:
                 break
             if not did_work:

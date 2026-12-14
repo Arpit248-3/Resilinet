@@ -39,7 +39,10 @@ def test_uvicorn_loopback(engine, settings, item, client):
                 response = conn.getresponse()
                 assert response.status == 200 and json.load(response)["ready"]
                 conn.request("GET", "/openapi.json")
-                assert len(json.load(conn.getresponse())["paths"]) == 110
+                paths = json.load(conn.getresponse())["paths"]
+                assert len(paths) == 129
+                assert "get" in paths["/api/health/dependencies"]
+                assert "post" in paths["/api/disasters/{disaster_id}/simulation/runs"]
                 conn.request(
                     "POST",
                     PATH,

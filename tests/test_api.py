@@ -28,11 +28,15 @@ def test_startup_and_openapi(client):
         signing="degraded",
     )
     document = client.get("/openapi.json").json()
-    assert len(document["paths"]) == 110
+    assert len(document["paths"]) == 129
     assert "/api/disasters/{disaster_id}/intelligence/analyze" in document["paths"]
     assert "/api/disasters/{disaster_id}/simulation/run" in document["paths"]
+    assert "/api/disasters/{disaster_id}/simulation/runs" in document["paths"]
     assert "/api/disasters/{disaster_id}/responders/telemetry" in document["paths"]
+    assert "/api/disasters/{disaster_id}/responders/me/heartbeat" in document["paths"]
     assert "/api/disasters/{disaster_id}/missions" in document["paths"]
+    assert "/api/disasters/{disaster_id}/assignments/{assignment_id}/decline" in document["paths"]
+    assert "/api/health/dependencies" in document["paths"]
     post = document["paths"]["/api/disasters/{disaster_id}/sos"]["post"]
     assert {"200", "202", "409", "422", "503"} <= set(post["responses"])
     assert post["security"] == [{"HTTPBearer": []}, {}]

@@ -145,6 +145,22 @@ class Health(Model):
     signing: Component
 
 
+class DependencyHealth(Model):
+    status: Literal["ready", "degraded", "unavailable"]
+    ready: bool
+    database: Literal["ready", "unavailable", "schema_missing"]
+    database_writable: bool
+    migration_head_match: bool
+    intelligence: Component
+    decision_engine: Component
+    routing: Component
+    simulation: Component
+    signing: Component
+    worker: Component
+    receipt_worker: Component
+    worker_queue: Literal["idle", "active", "backlogged", "unavailable"]
+
+
 class ErrorDetail(Model):
     code: str
     message: str
