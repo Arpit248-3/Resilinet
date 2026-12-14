@@ -240,6 +240,38 @@ def test_query_plans(engine):
             "route_records WHERE disaster_id=? AND assignment_id=? ORDER BY calculated_at",
             "ix_route_records_assign",
         ),
+        (
+            "delivery_observation_records WHERE disaster_id=? AND assignment_id=? ORDER BY received_at",
+            "ix_deliv_obs_records_assign",
+        ),
+        (
+            "delivery_observation_states WHERE disaster_id=? AND business_status=?",
+            "ix_deliv_obs_state",
+        ),
+        (
+            "delivery_records WHERE disaster_id=? AND assignment_id=? ORDER BY validated_at",
+            "ix_delivery_records_assign",
+        ),
+        (
+            "delivery_states WHERE disaster_id=? AND signature_status=?",
+            "ix_delivery_states_sig",
+        ),
+        (
+            "signing_key_metadata WHERE disaster_id=? AND status=? ORDER BY activated_at",
+            "ix_signing_keys_status",
+        ),
+        (
+            "receipt_signing_jobs WHERE status=? AND next_retry_at<=?",
+            "ix_receipt_jobs_due",
+        ),
+        (
+            "receipt_records WHERE disaster_id=? AND assignment_id=? ORDER BY issued_at",
+            "ix_receipt_records_assign",
+        ),
+        (
+            "delivery_corrections WHERE disaster_id=? AND original_delivery_id=? ORDER BY recorded_at",
+            "ix_delivery_corr_orig",
+        ),
     ]
     with engine.connect() as conn:
         for fragment, index in checks:

@@ -209,6 +209,7 @@ def deliver_assignment(
         identity,
         item,
         request.state.correlation_id,
+        settings=request.app.state.settings,
     )
 
 

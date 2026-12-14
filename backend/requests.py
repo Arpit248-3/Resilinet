@@ -97,6 +97,10 @@ class Observation(V1):
     captured_at: ClientTime
     location: Location | None = None
     items: tuple[ObservationItem, ...] = Field(min_length=1, max_length=50)
+    evidence_kind: Literal[
+        "none", "recipient_ack", "camp_manager", "field_inspection", "reconciliation"
+    ] = "none"
+    evidence_ref: StrictStr | None = Field(default=None, min_length=1, max_length=120)
 
 
 class Recovery(V1):

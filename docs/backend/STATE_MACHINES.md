@@ -145,9 +145,34 @@ pending ──(calculate + validate)──► feasible ◄──(recalculate pen
 - `POST /assignments/{assignment_id}/route/calculate` computes and stores an immutable `route_records` entry (`status = "feasible"` | `"no_feasible_route"` | `"superseded"`); computing a route never transitions the assignment to `in_transit`.
 - `POST /assignments/{assignment_id}/dispatch` atomically verifies inside `BEGIN IMMEDIATE` (when a disaster `road_graphs` or `assignment_route_states` exists or `require_verified_route=True`) that the assignment holds a `feasible` route matching current `graph_version` and `hazard_version`, traverses zero active/confirmed hazard-blocked roads, and carries coordinator `override_reason` if `requires_manual_review=1`.
 
+## Delivery validation, evidence, signing, and correction states (`0008`, `backend/delivery_ops.py`, `backend/receipt_worker.py`, `backend/trust_ops.py`)
+
+```
+Delivery Observation:
+  reported / pending_review ──(validate custody)──► validated / reconciled
+
+Validated Delivery Record Status:
+  current ──(reverse)───────────────────────────► corrected
+     └────(correct with replacement delivery)───► superseded (links superseding_delivery_id)
+
+Receipt Signing Status:
+  signature_pending ──(worker claim + Ed25519 + self-verify)──► signed
+         │
+         └──(missing key / error)──► signing_failed (delivery preserved; job retryable_failure / manual_review)
+
+Independent Physical Evidence Status (tracked separately from signature):
+  none / submitted / needs_review ──(coordinator review)──► verified_evidence / rejected
+
+Signing Key Lifecycle:
+  active ──(controlled rotation)──► retired (still trusted for prior receipts; cannot sign new)
+     └────(revoke)────────────────► revoked (compromised flag + warning; untrusted_issuer)
+```
+
+- A valid Ed25519 `server_attested` signature verifies record integrity and recognized server key issuance ONLY; `physical_delivery_confirmed` is `True` strictly when independent field `evidence_status == "verified_evidence"`.
+- A retired key preserves trust (`valid_retired`) across rotations; a revoked key yields `revoked_untrusted` (`cryptographic_valid` evaluated independently of `trusted_issuer`) and warns that an untrusted timestamp cannot prove signing occurred before compromise.
+
 ## Later operational gates
 
-The current API executes hazards, versioned NetworkX routing, reservations, assignments, partial pickups/deliveries, returns, audited stock adjustments, and atomic route dispatch gates under coordinator/volunteer authorization. The following later gates remain open:
+The current API executes validated deliveries, RFC 8785 Ed25519 receipt signing and read-only verification, key rotation/revocation, immutable delivery corrections, hazards, versioned NetworkX routing, reservations, assignments, partial pickups/deliveries, returns, audited stock adjustments, and atomic route dispatch gates under coordinator/volunteer authorization. The following integration step remains open:
 
-- Frontend hazard/routing PWA reconciliation and offline cached route UX alignment on `origin/main`.
-- Delivery observation receipt signing: bridge operational deliveries (`deliver_custody`) with Ed25519 signed citizen/responder `receipts` and trusted key rotation.
+- Frontend hazard/routing/receipt UX alignment on `origin/main`.

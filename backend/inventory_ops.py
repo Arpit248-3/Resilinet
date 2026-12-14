@@ -12,6 +12,7 @@ from sqlalchemy import literal, select, update
 
 from backend.advisory import Recommendation
 from backend.canonical import canonical_json
+from backend.config import Settings
 from backend.errors import Problem
 from backend.persistence.db import now, stamp, write
 from backend.persistence.v1 import incidents
@@ -2643,8 +2644,17 @@ def dispatch_assignment(
 
 
 def deliver_assignment(
-    engine, scope: str, assignment_id: UUID, identity, item: CustodyActionRequest, correlation: UUID
+    engine,
+    scope: str,
+    assignment_id: UUID,
+    identity,
+    item: CustodyActionRequest,
+    correlation: UUID,
+    *,
+    settings: Settings | None = None,
 ) -> AssignmentDetailView:
+    from backend.delivery_ops import _apply_custody_delivery_and_enqueue_tx, _delivery_fingerprint
+
     aid = str(assignment_id)
 
     def apply(s, sc, actor, req_id):
@@ -2653,88 +2663,61 @@ def deliver_assignment(
             raise Problem(409, "invalid_transition")
         at = stamp(now())
         targets = _match_action_items(cust_rows, item.items, default_field="in_transit_qty")
-        origin: Literal["coordinator", "volunteer"] = (
-            "volunteer" if actor.role == "volunteer" else "coordinator"
-        )
-        for c, qty, _ in targets:
-            if qty > c.in_transit_qty:
-                raise Problem(409, "excess_delivery")
-            holds = s.execute(
-                select(assignment_lot_holds)
-                .filter_by(disaster_id=sc, item_id=c.item_id)
-                .where(assignment_lot_holds.c.in_transit_qty > 0)
-                .order_by(assignment_lot_holds.c.hold_id)
+        res_names = {
+            r.resource_id: r.name
+            for r in s.execute(
+                select(resources.c.resource_id, resources.c.name).filter_by(disaster_id=sc)
             ).all()
-            rem = qty
-            for h in holds:
-                if rem <= 0:
-                    break
-                tk = min(rem, h.in_transit_qty)
-                s.execute(
-                    update(assignment_lot_holds)
-                    .filter_by(disaster_id=sc, hold_id=h.hold_id)
-                    .values(
-                        in_transit_qty=assignment_lot_holds.c.in_transit_qty - tk,
-                        delivered_qty=assignment_lot_holds.c.delivered_qty + tk,
-                        version=assignment_lot_holds.c.version + 1,
-                        updated_at=at,
-                    )
-                )
-                rem -= tk
-            s.execute(
-                update(assignment_item_custody)
-                .filter_by(disaster_id=sc, item_id=c.item_id)
-                .values(
-                    in_transit_qty=assignment_item_custody.c.in_transit_qty - qty,
-                    delivered_qty=assignment_item_custody.c.delivered_qty + qty,
-                    version=assignment_item_custody.c.version + 1,
-                    updated_at=at,
-                )
+        }
+        stk_wh = {
+            inv.stock_id: inv.warehouse_id
+            for inv in s.execute(
+                select(inventory.c.stock_id, inventory.c.warehouse_id).filter_by(disaster_id=sc)
+            ).all()
+        }
+        resolved = [
+            (c, qty, res_names.get(c.resource_id, "Resource"), stk_wh[c.stock_id])
+            for c, qty, _ in targets
+        ]
+        fp = _delivery_fingerprint(
+            sc,
+            aid,
+            item.expected_version,
+            datetime.fromisoformat(at),
+            [(c, q) for c, q, _, _ in resolved],
+            "none",
+            None,
+        )
+        _apply_custody_delivery_and_enqueue_tx(
+            s,
+            settings,
+            sc,
+            task,
+            st_row,
+            cust_rows,
+            resolved,
+            event_id=req_id,
+            actor=actor,
+            reported_at=at,
+            received_at=at,
+            at=at,
+            fp=fp,
+            evidence_kind="none",
+            evidence_ref=None,
+            evidence_status="submitted",
+            requires_reconciliation=False,
+            original_json=item.model_dump_json(),
+            req_id_for_ledger=req_id,
+            reason=item.reason or "assignment_delivered",
+            correlation=correlation,
+            expected_version_for_obs=item.expected_version,
+        )
+        new_st = s.execute(
+            select(assignment_states.c.lifecycle_status).filter_by(
+                disaster_id=sc, assignment_id=aid
             )
-            inv_row = s.execute(
-                select(inventory).filter_by(disaster_id=sc, stock_id=c.stock_id)
-            ).first()
-            _append_ledger(
-                s,
-                sc,
-                request_id=req_id,
-                stock_id=c.stock_id,
-                lot_id=holds[0].lot_id if len(holds) == 1 else None,
-                kind="deliver_custody",
-                v2_kind=None,
-                qty=qty,
-                delta_on_hand=0,
-                delta_reserved=0,
-                delta_in_transit=-qty,
-                delta_delivered=qty,
-                on_hand_after=inv_row.on_hand,
-                reserved_after=inv_row.reserved,
-                stock_version=inv_row.version,
-                actor_id=actor.user,
-                actor_origin=origin,
-                reason=item.reason or "assignment_delivered",
-                reference_kind="assignment",
-                reference_id=aid,
-                at=at,
-            )
-
-        updated_cust = s.execute(
-            select(assignment_item_custody).filter_by(disaster_id=sc, assignment_id=aid)
-        ).all()
-        if all(
-            c.reserved_qty == 0
-            and c.in_transit_qty == 0
-            and c.returned_qty == 0
-            and c.reconciled_loss_qty == 0
-            for c in updated_cust
-        ):
-            new_life, v2_st = "fully_delivered", "completed"
-        elif all(c.reserved_qty == 0 and c.in_transit_qty == 0 for c in updated_cust):
-            new_life, v2_st = "partially_delivered", "completed"
-        else:
-            new_life, v2_st = "partially_delivered", "dispatched"
-        _update_assignment_lifecycle(s, sc, aid, task.version, v2_st, new_life, at)
-        trace(s, sc, "assignment." + new_life, aid, correlation, actor.user)
+        ).scalar_one()
+        trace(s, sc, "assignment." + new_st, aid, correlation, actor.user)
         return _assignment_detail_tx(s, sc, aid)
 
     return _run_idempotent(

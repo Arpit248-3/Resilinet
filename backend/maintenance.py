@@ -120,6 +120,19 @@ def main():
     restore = sub.add_parser("restore")
     restore.add_argument("source", type=Path)
     restore.add_argument("target", type=Path)
+    prov = sub.add_parser("provision-key")
+    prov.add_argument("disaster_id", type=UUID)
+    prov.add_argument("--issuer-id", default="resilinet-server")
+    prov.add_argument("--reason", default="explicit_cli_setup")
+    rot = sub.add_parser("rotate-key")
+    rot.add_argument("disaster_id", type=UUID)
+    rot.add_argument("--issuer-id", default="resilinet-server")
+    rot.add_argument("--reason", default="controlled_cli_rotation")
+    rev = sub.add_parser("revoke-key")
+    rev.add_argument("disaster_id", type=UUID)
+    rev.add_argument("key_id", type=UUID)
+    rev.add_argument("--reason", required=True)
+    rev.add_argument("--not-compromised", action="store_true")
     args = parser.parse_args()
     settings = Settings()
     if args.command == "prune-access":
@@ -152,8 +165,83 @@ def main():
         review(database(settings), args.disaster_id)
     elif args.command == "backup":
         snapshot(settings.db_path, args.target)
-    else:
+    elif args.command == "restore":
         snapshot(args.source, args.target)
+    elif args.command == "provision-key":
+        from backend.trust_ops import provision_signing_key
+
+        res = provision_signing_key(
+            database(settings),
+            settings,
+            args.disaster_id,
+            issuer_id=args.issuer_id,
+            reason=args.reason,
+            retire_existing=False,
+        )
+        print(res.model_dump_json())
+    elif args.command == "rotate-key":
+        from backend.trust_ops import provision_signing_key
+
+        res = provision_signing_key(
+            database(settings),
+            settings,
+            args.disaster_id,
+            issuer_id=args.issuer_id,
+            reason=args.reason,
+            retire_existing=True,
+        )
+        print(res.model_dump_json())
+    elif args.command == "revoke-key":
+        from sqlalchemy import select, update
+
+        from backend.persistence.v2 import keys as trusted_keys
+        from backend.persistence.v8 import key_events, signing_key_metadata
+        from backend.service import trace
+
+        eng = database(settings)
+        scope = str(args.disaster_id)
+        kid = str(args.key_id)
+        with write(eng) as s:
+            row = s.execute(
+                select(signing_key_metadata).filter_by(disaster_id=scope, key_id=kid)
+            ).first()
+            if not row:
+                parser.error("Unknown key_id")
+            if row.status == "revoked":
+                parser.error("Key already revoked")
+            at = stamp(now())
+            new_ver = row.version + 1
+            comp = 0 if args.not_compromised else 1
+            s.execute(
+                update(trusted_keys)
+                .filter_by(disaster_id=scope, key_id=kid)
+                .values(status="revoked", version=new_ver)
+            )
+            s.execute(
+                update(signing_key_metadata)
+                .filter_by(disaster_id=scope, key_id=kid, version=row.version)
+                .values(
+                    status="revoked",
+                    revoked_at=at,
+                    compromised=comp,
+                    revocation_reason=args.reason,
+                    version=new_ver,
+                    updated_at=at,
+                )
+            )
+            s.execute(
+                key_events.insert().values(
+                    disaster_id=scope,
+                    event_id=str(uuid4()),
+                    key_id=kid,
+                    action="revoked",
+                    actor_id=None,
+                    reason=args.reason,
+                    recorded_at=at,
+                )
+            )
+            trace(s, scope, "key.revoked", kid, uuid4(), None)
+        print(json.dumps({"key_id": kid, "status": "revoked", "compromised": bool(comp)}))
 
 
 if __name__ == "__main__":

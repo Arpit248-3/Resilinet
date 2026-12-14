@@ -52,14 +52,17 @@ def _can_import(module: str, attr: str) -> bool:
 
 
 def arpit_probes() -> "Probes":
-    """Readiness probes checking Arpit's actual installed intelligence/decision modules."""
+    """Readiness probes checking Arpit's actual installed intelligence/decision and signing modules."""
     return Probes(
         intelligence=lambda: (
             _can_import("intelligence", "LocalIntelligence")
             and _can_import("decision_engine", "Phase2Engine")
         ),
         routing=lambda: _can_import("decision_engine.routing", "plan_route"),
-        signing=None,
+        signing=lambda: (
+            _can_import("cryptography.hazmat.primitives.asymmetric.ed25519", "Ed25519PrivateKey")
+            and _can_import("rfc8785", "dumps")
+        ),
     )
 
 

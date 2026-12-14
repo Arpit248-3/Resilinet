@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 
 from backend import (
     assessments,
+    delivery_routes,
     hazards_routes,
     incidents,
     inventory_routes,
@@ -62,6 +63,7 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
     api.include_router(assessments.router)
     api.include_router(inventory_routes.router)
     api.include_router(hazards_routes.router)
+    api.include_router(delivery_routes.router)
     api.state.sync_slots = BoundedSemaphore(settings.sync_concurrency)
     api.state.settings = settings
     api.state.limiter = Limiter()

@@ -3,6 +3,7 @@ import secrets
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,6 +45,8 @@ class Settings(BaseSettings):
     account_limit: int = Field(180, ge=1, le=2000)
     login_limit: int = Field(8, ge=1, le=100)
     db_path: Path = Field(default_factory=default_database)
+    signing_key_dir: Path | None = None
+    signing_active_key_id: UUID | None = None
     busy_ms: int = Field(500, ge=10, le=5000)
     request_seconds: float = Field(8, ge=0.1, le=60)
     body_bytes: int = Field(32768, ge=1024, le=262144)
@@ -74,6 +77,11 @@ class Settings(BaseSettings):
     @classmethod
     def validate_path(cls, path: Path) -> Path:
         return local_path(path)
+
+    @field_validator("signing_key_dir")
+    @classmethod
+    def validate_signing_key_dir(cls, path: Path | None) -> Path | None:
+        return local_path(path) if path is not None else None
 
     @field_validator("cors_origins")
     @classmethod
