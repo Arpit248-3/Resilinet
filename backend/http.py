@@ -70,20 +70,8 @@ class Limits:
 
             path = scope.get("path", "").rstrip("/")
             if body and (
-                path == "/api/sync"
-                or path.endswith(
-                    (
-                        "/sos",
-                        "/delivery-observations",
-                        "/delivery-observations/recover",
-                        "/incident",
-                        "/state",
-                        "/override",
-                        "/telemetry",
-                        "/assess",
-                        "/propose",
-                    )
-                )
+                (scope.get("method") in ("POST", "PUT", "PATCH") and path.startswith("/api/"))
+                or path == "/api/sync"
             ):
                 try:
                     parsed = json.loads(body, object_pairs_hook=unambiguous_json)

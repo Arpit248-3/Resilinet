@@ -1,5 +1,6 @@
 """Authorization and conditional writes. Recheck permissions under the same writer lock."""
 
+import json
 from collections import Counter
 from datetime import datetime
 
@@ -9,43 +10,20 @@ from sqlalchemy import select, update
 from backend.accounts import change_role
 from backend.advisory import Recommendation
 from backend.errors import Problem
+from backend.inventory_ops import _allocatable_for_stock, apply_receive_tx
 from backend.persistence.db import now, stamp, write
 from backend.persistence.v1 import incidents
-from backend.persistence.v2 import assignments, inventory, movements, plans, resources
+from backend.persistence.v2 import assignments, inventory, plans, resources
 from backend.persistence.v3 import changes, commands
-from backend.persistence.v5 import allocation_plan_states
+from backend.persistence.v5 import allocation_plan_states, zone_assessments
+from backend.persistence.v6 import allocation_plan_contexts
 from backend.requests import Changed
 from backend.security import authorize, digest, member
 from backend.service import trace
 
 
 def record_stock(s, scope, actor, entity, item):
-    stock = s.execute(select(inventory).filter_by(disaster_id=scope, stock_id=entity)).first()
-    if not stock:
-        raise Problem(404, "not_found")
-    if stock.version != item.expected_version:
-        raise Problem(409, "stale_version")
-    s.execute(
-        update(inventory)
-        .filter_by(disaster_id=scope, stock_id=entity)
-        .values(
-            on_hand=stock.on_hand + item.quantity,
-            version=stock.version + 1,
-            updated_at=stamp(now()),
-        )
-    )
-    s.execute(
-        movements.insert().values(
-            disaster_id=scope,
-            movement_id=str(item.request_id),
-            stock_id=entity,
-            kind="receive",
-            stock_version=stock.version + 1,
-            quantity=item.quantity,
-            recorded_at=stamp(now()),
-        )
-    )
-    return stock.version + 1
+    return apply_receive_tx(s, scope, actor, entity, item)
 
 
 def approve(s, scope, actor, entity, item):
@@ -72,7 +50,21 @@ def approve(s, scope, actor, entity, item):
     ):
         raise Problem(409, "stale_version")
     # Approval records an authorization only. Execution must recheck the same snapshots.
+    ctx = s.execute(
+        select(allocation_plan_contexts).filter_by(disaster_id=scope, plan_id=entity)
+    ).first()
+    if ctx:
+        for zid, zinfo in json.loads(ctx.zone_versions_json).items():
+            latest_z = s.execute(
+                select(zone_assessments)
+                .filter_by(disaster_id=scope, zone_id=zid, stale=0)
+                .order_by(zone_assessments.c.computed_at.desc())
+                .limit(1)
+            ).first()
+            if not latest_z or latest_z.assessment_id != zinfo.get("assessment_id"):
+                raise Problem(409, "stale_version")
     quantities = Counter()
+    at_iso = stamp(now())
     for line in recommendation.items:
         incident = s.scalar(
             select(incidents.c.version).filter_by(
@@ -95,8 +87,9 @@ def approve(s, scope, actor, entity, item):
             or incident != line.incident_version
         ):
             raise Problem(409, "stale_version")
+        allocatable, _ = _allocatable_for_stock(s, scope, stock, at_iso)
         quantities[stock.stock_id] += line.quantity
-        if quantities[stock.stock_id] > stock.on_hand - stock.reserved:
+        if quantities[stock.stock_id] > allocatable:
             raise Problem(409, "conflict")
     if expiry <= now():
         raise Problem(409, "stale_version")

@@ -204,6 +204,22 @@ def test_query_plans(engine):
             "zone_assessments WHERE disaster_id=? AND zone_id=? AND stale=? ORDER BY computed_at",
             "ix_zone_assessments_zone",
         ),
+        (
+            "stock_lots WHERE disaster_id=? AND stock_id=? AND suitability=?",
+            "ix_stock_lots_lookup",
+        ),
+        (
+            "assignment_states WHERE disaster_id=? AND lifecycle_status=?",
+            "ix_assignment_states_status",
+        ),
+        (
+            "assignment_item_custody WHERE disaster_id=? AND assignment_id=?",
+            "ix_custody_assignment",
+        ),
+        (
+            "stock_ledger WHERE disaster_id=? AND stock_id=? ORDER BY recorded_at",
+            "ix_stock_ledger_stock",
+        ),
     ]
     with engine.connect() as conn:
         for fragment, index in checks:

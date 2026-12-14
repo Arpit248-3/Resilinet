@@ -84,7 +84,28 @@ The processing adapter returns one assessment per input with schema_version, cat
   - `GET /incidents/{incident_id}/assessment` -> `IncidentAssessmentView` (live `incident_version`, `evidence_revision`, separate scores, active `override`, full `history`).
   - `POST /incidents/{incident_id}/override` -> `OverrideRequest` (`schema_version`, `request_id`, `expected_version`, `reason`, `urgency_score`, `confidence_score`, `priority_score`, `people_estimate`, `emergency_review`, `zone_id`, `source_evidence_ids`) returning updated `IncidentAssessmentView`; rejects stale versions with `409 stale_version`.
   - `PUT /zones/{zone_id}/telemetry`, `POST /zones/assess`, and `GET /zones/assessments` (`ZoneAssessmentView` preserving `connectivity_status='unknown'` separately from `confirmed_loss`, and marking prior assessments `stale=true` upon new telemetry).
-  - `GET /allocation-snapshot` -> advisory `AllocationSnapshotView` and `POST /allocations/propose` -> versioned plan persisted with staleness invalidation before `operations` approval (`POST /allocations`).
+  - `GET /allocation-snapshot` -> advisory `AllocationSnapshotView` (includes `allocatable` non-expired stock, split `reserved`/`in_transit`/`delivered` demand commitments, silent-zone context, hazard-blocked filtering) and `POST /allocations/propose` -> versioned plan persisted with `allocation_plan_contexts`.
+
+### Inventory, allocation execution and assignment custody contracts (`backend/inventory_routes.py`, `backend/inventory_ops.py`)
+
+- **Units & exact accounting (`backend/units.py`)**: Authoritative inventory accepts positive integers or fixed-precision decimal strings in `piece` (integral only), `mL`/`L` (`1 L = 1000 mL`), and `g`/`kg` (`1 kg = 1000 g`). Binary JSON floats, zero/negative amounts, and incompatible units fail with `422 invalid_request` / `incompatible_unit` / `indivisible_quantity`. All write `/api/*` endpoints reject duplicate JSON keys.
+- **Inventory & lot endpoints (Coordinator + `inventory_write = true`, with `request_id` idempotency)**:
+  - `PUT /resources/{resource_id}/policy` (`category`, `restricted_medical`, `reason`).
+  - `POST /inventory` (lot-aware stock creation/addition with `lot_code`, `expires_at`, `suitability`) & `GET /inventory/{stock_id}` (`StockDetailView` returning `on_hand`, `reserved`, `available`, `allocatable`, `lots`, and immutable `stock_ledger` movements).
+  - `POST /inventory/{stock_id}/receive` (backwards-compatible with Stage 3 + optional `unit`, `lot_code`, `expires_at`, `suitability`).
+  - `POST /inventory/{stock_id}/adjust` (`restock`, `count_adjustment`, `damage`, `expire`, `loss`, mandatory `reason`; stock shrinkage or lot invalidation below active reserves releases shortfall reservations and flags affected unpicked assignments `reconciliation_required`).
+  - `POST /inventory/{stock_id}/transfer` (`destination_warehouse_id`, `quantity`, `unit?`, `reason`).
+- **Execution & direct reservation endpoints (Coordinator + `inventory_write = true`, with `request_id` idempotency)**:
+  - `POST /plans/{plan_id}/execute` (`ExecutePlanRequest`: `policy = "all_or_nothing" | "partial"`, `volunteer_id?`, `contingency_overcommit?`, `contingency_reason?`, `medical_approval_reason?`). Re-checks `allocation_plan_states.stale`, `expires_at`, `stock.version`, `incidents.version`, relevant `zone_assessments.assessment_id`, remaining unmet demand, lot expiry/suitability, and restricted medical approval before executing atomically. `POST /plans/{plan_id}/approve` remains backwards-compatible command-only proposal approval.
+  - `POST /allocations/reserve` (`ReserveAllocationRequest`) executes direct coordinator-authorized reservations through the same transactional reservation/custody pipeline.
+- **Custody & assignment lifecycle endpoints (`/api/disasters/{disaster_id}/assignments/{assignment_id}`, explicit command verbs only)**:
+  - `GET /assignments/{assignment_id}` (`AssignmentDetailView`; owner volunteer or coordinator).
+  - `POST .../pickup` (owner volunteer or `inventory_write` coordinator; partial pickup supported; deducts `on_hand` & `reserved` once; rejects expired/unsuitable lots).
+  - `POST .../dispatch` (`picked_up -> in_transit`).
+  - `POST .../deliver` (multiple partial deliveries supported; deducts `in_transit_qty` without deducting warehouse `on_hand` again; rejects `> in_transit_qty` with `409 excess_delivery`).
+  - `POST .../return` (restores `on_hand` once back to warehouse/lot without duplicating on repeat).
+  - `POST .../cancel`, `POST .../hold`, `POST .../fail`, `POST .../reconcile` (pre-pickup cancel releases reserves and reopens demand; post-pickup cancel NEVER fabricates returned stock and moves transit custody to `reconciliation_required` until physical return or audited loss reconciliation).
+- **Disconnected warehouse limitation**: Authoritative reservations and allocation executions require server connectivity (`BEGIN IMMEDIATE` single writer). Disconnected offline devices cannot independently allocate unrestricted shared warehouse stock; production scaling via preassigned quotas or partitioned depot stock ownership is documented as future work and not claimed as implemented here.
 
 ## Subsequent integrations and extended records
 

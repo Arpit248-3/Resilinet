@@ -93,10 +93,32 @@ The worker reads the clock after obtaining the writer lock. The claim commits be
 - Active owner evidence enters submitted. Former matched ownership, stale version, changed assignment state and coordinator-assisted recovery enter needs_review. Unauthenticated or unrecognized submissions stay queued on the client. No implicit stock or verification changes occur.
 - A separate coordinator records one verified_evidence or rejected decision with a reason code. Neither state represents final physical delivery. Reassignment appends the old owner and previous version. This permits prior-owner evidence review without granting access to current task details.
 
+## Assignment execution, custody and reconciliation lifecycle (`backend/inventory_ops.py`)
+
+No endpoint accepts a client-supplied target `status`; every transition runs through an explicit authenticated command with `request_id` idempotency and optimistic `expected_version`.
+
+```
+proposal (plans: proposed/approved)
+   ├── POST /plans/{id}/execute ──► reserved (v2: planned) [or direct POST /allocations/reserve]
+   │        ├── POST /assignments/{id}/cancel  ──► cancelled (releases warehouse reserves; reopens demand)
+   │        ├── POST /assignments/{id}/fail    ──► failed (releases reserves)
+   │        ├── POST /assignments/{id}/hold    ──► held (keeps reserves)
+   │        └── POST /assignments/{id}/pickup  ──► picked_up (v2: dispatched; deducts on_hand & reserved once)
+   │                 ├── [more reserved_qty remains] ──► POST /assignments/{id}/pickup
+   │                 ├── POST /assignments/{id}/dispatch ──► in_transit (v2: dispatched)
+   │                 ├── POST /assignments/{id}/deliver  ──► partially_delivered / fully_delivered (v2: completed)
+   │                 ├── POST /assignments/{id}/return   ──► returned (restores warehouse on_hand)
+   │                 └── POST /assignments/{id}/cancel | /fail (with in_transit > 0)
+   │                          ──► reconciliation_required (NEVER fabricates returned stock)
+   │                                   ├── POST /assignments/{id}/return (physical return)
+   │                                   └── POST /assignments/{id}/reconcile (audited transit loss -> partially_delivered/returned/failed)
+```
+
+Physical warehouse loss (`POST /inventory/{stock_id}/adjust`) or lot invalidation that reduces eligible `on_hand` below unpicked `reserved` trims `reserved_qty` atomically (`reconcile_release`) and moves affected unpicked assignments into `reconciliation_required`.
+
 ## Later operational gates
 
-The current API supports reassignment, stock receipts and approval of a current proposal. The following execution and dispatch gates remain planned.
+The current API executes reservations, assignments, partial pickups/deliveries, returns and audited stock adjustments under coordinator/volunteer authorization. The following later gates remain open:
 
-- Allocation goes from proposed to approved or rejected, then approved to executed or cancelled. Require authorization and current versions. Recheck availability in the execution transaction.
-- Hazard state changes invalidate old route versions. Blocked, stale and unknown routes cannot authorize dispatch. Assignment goes from planned to dispatched to completed, or to cancelled by an authorized action.
-- Delivery observations await validation. Record validation or rejection independently. Issue a receipt only for an eligible validated delivery. Key state goes from active to retired or revoked. Verification establishes signature integrity under a trusted key. Physical delivery requires separate evidence.
+- Route enforcement gate: wire NetworkX / `decision_engine/routing.py` route calculation endpoints and `graph_version`/`hazard_version` dispatch gates (blocked-zone `reachable_incidents` filtering already feeds `allocation-snapshot` & `/allocations/propose`).
+- Delivery observation receipt signing: bridge operational deliveries (`deliver_custody`) with Ed25519 signed citizen/responder `receipts` and trusted key rotation.

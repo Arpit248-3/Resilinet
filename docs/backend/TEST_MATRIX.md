@@ -261,3 +261,42 @@ Observed results:
 | Reversible grouping invalidating proposed allocation plans while preserving dispatched assignments | `test_reversible_grouping_invalidates_plans_and_preserves_dispatched_tasks` |
 | Multiple related reports not duplicating demand & end-to-end propose-to-approve compatibility | `test_correlated_reports_and_propose_to_approve_compatibility` |
 | Malicious instructions in SOS text not triggering privileged operations | `test_malicious_prompt_injection_no_privileged_effects` |
+
+## Inventory, allocation execution & custody gate on 14 December 2026
+
+Continuing from `3b2280b` with migration `0006` (`backend/persistence/v6.py`) and `tests/test_inventory_execution.py`:
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'ResiliNet\venv-313'
+$env:UV_LINK_MODE = 'copy'
+uv run --locked --group browser ruff check backend migrations tests browser_tests
+uv run --locked --group browser ruff format --check backend migrations tests browser_tests
+uv run --locked pytest -q --tb=short
+uv run --locked --group browser pytest -q --tb=short browser_tests
+uv run --locked python -m pytest -q intelligence/tests decision_engine/tests/test_priority.py decision_engine/tests/test_silent_zones.py decision_engine/tests/test_allocation.py decision_engine/tests/test_routing.py
+```
+
+Observed results:
+- `ruff check`: `All checks passed!`
+- `ruff format --check`: `62 files already formatted`
+- Backend suite (`tests/`): **119 passed, 0 failed, 0 skipped in 116.66s**
+- Chromium Playwright IndexedDB suite (`browser_tests/`): **6 passed, 0 failed, 0 skipped in 11.82s**
+- Arpit intelligence & decision-engine suites (`intelligence/tests` + `test_priority.py`, `test_silent_zones.py`, `test_allocation.py`, `test_routing.py`): **181 passed, 0 failed, 0 skipped in 1.39s** (`decision_engine/tests/test_simulation.py` was not included in the passing run because collecting it fails with `ModuleNotFoundError: No module named 'yaml'` since `pyyaml` and `jsonschema` are optional simulation dependencies outside `uv.lock`).
+- Isolated CLI & migration drill (`0001` through `0006` `alembic upgrade`, `alembic current`, `alembic check`, `seed`, `bootstrap`, `review`, `prune-access`, `backup`, `restore`): observed `0006 (head)`, `No new upgrade operations detected.`, and `HEAD=0006 ready=ready tables=50 paths=48`.
+
+### Inventory, allocation execution & custody mandatory test mapping
+
+| Scenario | Test and observed evidence |
+| --- | --- |
+| Reservation sufficiency, zero/negative/float rejection, indivisible/incompatible units, unit conversion (`L -> mL`), separate warehouse inventories, unauthorized role rejection | `test_reservation_sufficiency_units_binary_floats_and_warehouses` |
+| Competing simultaneous reservations (`100` stock vs `80` and `70` under `Barrier(2)`), SQLite `CHECK` custody invariants | `test_concurrent_competing_reservations_100_vs_80_and_70` |
+| Concurrent demand overcommitment (`20` need vs dual `20` race), authorized contingency override with reason | `test_concurrent_demand_overcommitment_and_contingency_override` |
+| Multi-item atomic `all_or_nothing` rollback vs explicit `partial` policy preserving unmet demand and open incident | `test_multi_item_atomic_rollback_and_explicit_partial_policy` |
+| Duplicate execution idempotency replay, conflicting `request_id` payload (`409`), halfway SQLite trigger transaction rollback | `test_idempotent_execution_conflict_and_halfway_tx_rollback` |
+| Stale inventory, demand & zone snapshots rejected while unrelated warehouse/incident/zone changes remain valid | `test_stale_inventory_demand_zone_and_unrelated_changes` |
+| Expired/damaged lots excluded from snapshots & execution, FEFO valid-lot allocation, pre-pickup expiry flags `reconciliation_required` | `test_expired_and_unsuitable_stock_excluded_and_pre_pickup_expiry` |
+| Silent-zone assessments reach Arpit `plan_allocations` & `unmet_escalations`; blocked hazard excludes unreachable incident | `test_silent_zone_reaches_arpit_allocation_and_blocked_hazards` |
+| Medical restriction safeguard requires clinical approval reason; arbitrary client status mutations blocked | `test_medical_safeguard_and_no_arbitrary_status` |
+| Full custody lifecycle (`100 -> reserve 40 -> partial pickup 15+25 -> dispatch -> partial deliver 10+15 -> reject excess 16 -> return 15 -> repeat return blocked -> final 75 warehouse, 25 delivered, 0 reserved, 0 in transit`) | `test_full_custody_lifecycle_100_reserve_40_pickup_40_deliver_25_return_15` |
+| Wrong volunteer rejected (`404`); pre-pickup cancel releases once & reopens demand; post-pickup cancel never fabricates stock & reconciles cleanly | `test_pre_and_post_pickup_cancellation_and_ownership` |
+| Audited damage shortfall trims reserves & flags `reconciliation_required`, cross-warehouse transfer, `restock`, `count_adjustment`, duplicate JSON key rejection, and DB restart persistence | `test_physical_reconciliation_transfer_and_db_restart` |

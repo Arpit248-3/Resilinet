@@ -3,9 +3,18 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, SecretStr, StrictInt, model_validator
+from pydantic import (
+    AwareDatetime,
+    Field,
+    SecretStr,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from backend.schemas import V1, ClientTime, Location, Model
+from backend.units import Unit, validate_exact_input
 
 Username = Annotated[str, Field(min_length=3, max_length=64, pattern=r"^[a-z0-9][a-z0-9._-]+$")]
 Role = Literal["citizen", "volunteer", "coordinator", "administrator"]
@@ -58,7 +67,17 @@ class Reassign(Command):
 
 
 class ReceiveStock(Command):
-    quantity: StrictInt = Field(ge=1, le=1000000000)
+    quantity: StrictInt | StrictStr
+    unit: Unit | None = None
+    lot_code: str | None = Field(default=None, min_length=1, max_length=64)
+    expires_at: ClientTime | None = None
+    suitability: Literal["suitable", "quarantined", "damaged", "expired"] = "suitable"
+    reason: str | None = Field(default=None, min_length=3, max_length=500)
+
+    @field_validator("quantity")
+    @classmethod
+    def check_qty(cls, value):
+        return validate_exact_input(value, allow_negative=False)
 
 
 class Lookup(V1):

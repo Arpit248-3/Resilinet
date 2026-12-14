@@ -21,11 +21,13 @@ from backend.engine_adapter import (
 )
 from backend.errors import Problem
 from backend.integrations import EngineBusyError, EngineTimeoutError, EngineUnavailableError
+from backend.inventory_ops import _allocatable_for_stock
 from backend.persistence.db import now, stamp, write
 from backend.persistence.v1 import incidents, links, reports
 from backend.persistence.v2 import (
     assignments,
     delivery_events,
+    hazards,
     inventory,
     items,
     plans,
@@ -41,6 +43,11 @@ from backend.persistence.v5 import (
     report_intelligence,
     zone_assessments,
     zone_telemetry,
+)
+from backend.persistence.v6 import (
+    allocation_plan_contexts,
+    assignment_item_custody,
+    resource_policies,
 )
 from backend.requests import Command
 from backend.router import errors
@@ -708,6 +715,10 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         r.resource_id: (r.name, r.unit)
         for r in s.execute(select(resources).filter_by(disaster_id=scope)).all()
     }
+    pol_map = {
+        p.resource_id: (p.category, bool(p.restricted_medical))
+        for p in s.execute(select(resource_policies).filter_by(disaster_id=scope)).all()
+    }
     inv_stmt = select(inventory).filter_by(disaster_id=scope)
     if warehouse_id:
         inv_stmt = inv_stmt.filter_by(warehouse_id=warehouse_id)
@@ -716,10 +727,13 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
     if chosen_wh and not warehouse_id:
         inv_rows = [r for r in inv_rows if r.warehouse_id == chosen_wh]
 
+    at_iso = stamp(cutoff)
     stock_rows = []
     stock_views = []
     for r in inv_rows:
         name, unit = res_map[r.resource_id]
+        cat, med = pol_map.get(r.resource_id, ("general", False))
+        allocatable, _ = _allocatable_for_stock(s, scope, r, at_iso)
         stock_rows.append(
             {
                 "stock_id": r.stock_id,
@@ -728,6 +742,8 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
                 "unit": unit,
                 "on_hand": r.on_hand,
                 "reserved": r.reserved,
+                "allocatable": allocatable,
+                "restricted_medical": med,
                 "version": r.version,
             }
         )
@@ -741,6 +757,10 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
                 "on_hand": r.on_hand,
                 "reserved": r.reserved,
                 "available": r.on_hand - r.reserved,
+                "allocatable": allocatable,
+                "expired_or_unsuitable": (r.on_hand - r.reserved) - allocatable,
+                "category": cat,
+                "restricted_medical": med,
                 "version": r.version,
             }
         )
@@ -751,14 +771,54 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         .order_by(incidents.c.incident_id)
     ).all()
 
-    # Verified owner deliveries per incident & resource.
+    # Verified legacy deliveries (only for assignments without Stage 6 custody rows).
     delivered = Counter()
+    in_transit = Counter()
+    held = Counter()
+
+    cust_rows = s.execute(
+        select(
+            assignments.c.incident_id,
+            inventory.c.resource_id,
+            resources.c.unit,
+            assignment_item_custody.c.reserved_qty,
+            assignment_item_custody.c.in_transit_qty,
+            assignment_item_custody.c.delivered_qty,
+        )
+        .join(
+            assignments,
+            (assignments.c.disaster_id == scope)
+            & (assignments.c.assignment_id == assignment_item_custody.c.assignment_id),
+        )
+        .join(
+            inventory,
+            (inventory.c.disaster_id == scope)
+            & (inventory.c.stock_id == assignment_item_custody.c.stock_id),
+        )
+        .join(
+            resources,
+            (resources.c.disaster_id == scope)
+            & (resources.c.resource_id == inventory.c.resource_id),
+        )
+        .where(assignment_item_custody.c.disaster_id == scope)
+    ).all()
+    for row in cust_rows:
+        key = (row.incident_id, row.resource_id, row.unit)
+        held[key] += row.reserved_qty
+        in_transit[key] += row.in_transit_qty
+        delivered[key] += row.delivered_qty
+
     del_rows = s.execute(
         select(delivery_events.c.original_json, assignments.c.incident_id)
         .join(
             assignments,
             (assignments.c.disaster_id == scope)
             & (assignments.c.assignment_id == delivery_events.c.assignment_id),
+        )
+        .outerjoin(
+            assignment_item_custody,
+            (assignment_item_custody.c.disaster_id == scope)
+            & (assignment_item_custody.c.assignment_id == assignments.c.assignment_id),
         )
         .join(
             reviews,
@@ -771,6 +831,7 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         )
         .where(
             delivery_events.c.disaster_id == scope,
+            assignment_item_custody.c.item_id.is_(None),
             reviews.c.reason == "owner",
             decisions.c.decision == "verified_evidence",
         )
@@ -780,8 +841,6 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         for line in obs.get("items", []):
             delivered[(row.incident_id, line["resource_id"], line["unit"])] += line["quantity"]
 
-    # Active planned/dispatched assignment holds per incident & resource.
-    held = Counter()
     hold_rows = s.execute(
         select(
             assignments.c.incident_id, inventory.c.resource_id, resources.c.unit, items.c.quantity
@@ -789,6 +848,11 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         .join(
             items,
             (items.c.disaster_id == scope) & (items.c.assignment_id == assignments.c.assignment_id),
+        )
+        .outerjoin(
+            assignment_item_custody,
+            (assignment_item_custody.c.disaster_id == scope)
+            & (assignment_item_custody.c.item_id == items.c.item_id),
         )
         .join(
             inventory,
@@ -801,16 +865,27 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         )
         .where(
             assignments.c.disaster_id == scope,
+            assignment_item_custody.c.item_id.is_(None),
             assignments.c.status.in_(["planned", "dispatched"]),
         )
     ).all()
     for row in hold_rows:
         held[(row.incident_id, row.resource_id, row.unit)] += row.quantity
 
+    blocked_zones = set(
+        s.scalars(
+            select(hazards.c.zone_id).where(
+                hazards.c.disaster_id == scope, hazards.c.status == "blocked"
+            )
+        ).all()
+    )
+
     confirmed_demand = []
     estimated_demand = []
     incomplete_cases = []
     planner_inputs = []
+    reachable_set: set[UUID] = set()
+    any_blocked = bool(blocked_zones)
 
     for inc in open_incidents:
         phase = s.execute(
@@ -837,12 +912,16 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         confidence_score = intel.confidence_score if intel else None
         emergency_review = bool(intel.emergency_review) if intel else False
         people_est = intel.people_estimate if intel else None
+        inc_zone = intel.zone_id if intel else None
+        if not any_blocked or (inc_zone not in blocked_zones):
+            reachable_set.add(UUID(inc.incident_id))
 
         if intel or people_est is not None:
             estimated_demand.append(
                 {
                     "incident_id": inc.incident_id,
                     "incident_version": inc.version,
+                    "zone_id": inc_zone,
                     "people_estimate": people_est,
                     "urgency_score": urgency_score,
                     "confidence_score": confidence_score,
@@ -856,16 +935,21 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         for need in needs:
             rid, unit, gross_qty = need["resource_id"], need["unit"], need["quantity"]
             res_qty = held[(inc.incident_id, rid, unit)]
-            ful_qty = delivered[(inc.incident_id, rid, unit)]
+            tr_qty = in_transit[(inc.incident_id, rid, unit)]
+            del_qty = delivered[(inc.incident_id, rid, unit)]
+            ful_qty = tr_qty + del_qty
             outstanding = max(0, gross_qty - res_qty - ful_qty)
             confirmed_demand.append(
                 {
                     "incident_id": inc.incident_id,
                     "incident_version": inc.version,
+                    "zone_id": inc_zone,
                     "resource_id": rid,
                     "unit": unit,
                     "gross_quantity": gross_qty,
                     "reserved_quantity": res_qty,
+                    "in_transit_quantity": tr_qty,
+                    "delivered_quantity": del_qty,
                     "fulfilled_quantity": ful_qty,
                     "outstanding_quantity": outstanding,
                 }
@@ -886,6 +970,7 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
                     {
                         "incident_id": inc.incident_id,
                         "incident_version": inc.version,
+                        "zone_id": inc_zone,
                         "resource_id": rid,
                         "unit": unit,
                         "gross_quantity": gross_qty,
@@ -903,22 +988,32 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
     zone_rows = s.execute(
         select(zone_assessments)
         .filter_by(disaster_id=scope, stale=0)
-        .order_by(zone_assessments.c.zone_id)
+        .order_by(zone_assessments.c.zone_id, zone_assessments.c.computed_at.desc())
     ).all()
-    silent_zones = [
-        {
-            "zone_id": z.zone_id,
-            "classification": z.classification,
-            "estimated_risk": z.estimated_risk,
-            "confidence": z.confidence,
-            "freshness": z.freshness,
-            "outreach_candidate": bool(z.outreach_candidate),
-            "suspected_unmet_demand": bool(z.suspected_unmet_demand),
-            "recommended_action": z.recommended_action,
-        }
-        for z in zone_rows
-    ]
+    seen_zones: set[str] = set()
+    silent_zones = []
+    for z in zone_rows:
+        if z.zone_id in seen_zones:
+            continue
+        seen_zones.add(z.zone_id)
+        silent_zones.append(
+            {
+                "assessment_id": z.assessment_id,
+                "zone_id": z.zone_id,
+                "zone_version": z.zone_version,
+                "evidence_revision": z.evidence_revision,
+                "classification": z.classification,
+                "estimated_risk": z.estimated_risk,
+                "confidence": z.confidence,
+                "freshness": z.freshness,
+                "outreach_candidate": bool(z.outreach_candidate),
+                "suspected_unmet_demand": bool(z.suspected_unmet_demand),
+                "recommended_action": z.recommended_action,
+                "reason_codes": json.loads(z.reason_codes_json),
+            }
+        )
 
+    reachable_filter = frozenset(reachable_set) if any_blocked else None
     snap_payload = {
         "disaster_id": scope,
         "warehouse_id": chosen_wh,
@@ -926,6 +1021,7 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         "estimated_demand": estimated_demand,
         "inventory": stock_views,
         "silent_zones": silent_zones,
+        "blocked_zones": sorted(blocked_zones),
     }
     fp = hashlib.sha256(canonical_json(snap_payload)).hexdigest()
     return (
@@ -937,6 +1033,7 @@ def _collect_allocation_inputs(s, scope: str, warehouse_id: str | None, cutoff: 
         stock_views,
         silent_zones,
         planner_inputs,
+        reachable_filter,
         fp,
     )
 
@@ -961,6 +1058,7 @@ def get_allocation_snapshot(
             stock_views,
             silent_zones,
             planner_inputs,
+            reachable_filter,
             fp,
         ) = _collect_allocation_inputs(
             s, scope, str(warehouse_id) if warehouse_id else None, cutoff
@@ -977,6 +1075,8 @@ def get_allocation_snapshot(
         recs, escalations = recommend_allocations_adapter(
             tuple(planner_inputs),
             tuple(stock_rows),
+            silent_zones=tuple(silent_zones),
+            reachable_incidents=reachable_filter,
             settings=request.app.state.settings,
             runner=runner,
             **({"loader": loader} if loader else {}),
@@ -1026,13 +1126,14 @@ def propose_allocation_plan(
         authorize(s, scope, identity, "coordinator")
         (
             chosen_wh,
-            _,
+            confirmed_demand,
             _,
             _,
             stock_rows,
-            _,
-            _,
+            stock_views,
+            silent_zones,
             planner_inputs,
+            reachable_filter,
             fp,
         ) = _collect_allocation_inputs(
             s, scope, str(item.warehouse_id) if item.warehouse_id else None, cutoff
@@ -1044,9 +1145,11 @@ def propose_allocation_plan(
     )
     loader = getattr(request.app.state, "engine_loader", None)
     try:
-        recs, _ = recommend_allocations_adapter(
+        recs, escalations = recommend_allocations_adapter(
             tuple(planner_inputs),
             tuple(stock_rows),
+            silent_zones=tuple(silent_zones),
+            reachable_incidents=reachable_filter,
             settings=request.app.state.settings,
             runner=runner,
             **({"loader": loader} if loader else {}),
@@ -1113,5 +1216,41 @@ def propose_allocation_plan(
                 updated_at=at,
             )
         )
+        relevant_zone_ids = {p["zone_id"] for p in planner_inputs if p.get("zone_id")}
+        zone_vers = {
+            z["zone_id"]: {
+                "assessment_id": z["assessment_id"],
+                "zone_version": z["zone_version"],
+                "evidence_revision": z["evidence_revision"],
+            }
+            for z in silent_zones
+            if z["zone_id"] in relevant_zone_ids
+        }
+        s.execute(
+            allocation_plan_contexts.insert().values(
+                disaster_id=scope,
+                plan_id=pid,
+                warehouse_id=chosen_wh,
+                inventory_versions_json=json.dumps(stock_by_res),
+                incident_versions_json=json.dumps(inc_ver_by_id),
+                zone_versions_json=json.dumps(zone_vers),
+                escalations_json=json.dumps(list(escalations)),
+                snapshot_json=json.dumps(
+                    {
+                        "confirmed_demand": confirmed_demand,
+                        "inventory": stock_views,
+                        "silent_zones": silent_zones,
+                    }
+                ),
+                created_at=at,
+            )
+        )
         trace(s, scope, "plan.proposed", pid, request.state.correlation_id, actor.user)
-    return {"schema_version": 1, "plan_id": pid, "status": "proposed", "stale": False}
+    return {
+        "schema_version": 1,
+        "plan_id": pid,
+        "status": "proposed",
+        "stale": False,
+        "escalations": list(escalations),
+        "requires_medical_review": any(r["restricted_medical"] for r in stock_rows),
+    }

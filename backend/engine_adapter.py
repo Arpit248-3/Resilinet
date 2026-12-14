@@ -628,6 +628,7 @@ def recommend_allocations_adapter(
     demands_rows: tuple[dict[str, Any], ...],
     stock_rows: tuple[dict[str, Any], ...],
     *,
+    silent_zones: tuple[dict[str, Any], ...] = (),
     reachable_incidents: frozenset[UUID] | None = None,
     capacity: int | None = None,
     unit_loads: tuple[tuple[str, int], ...] = (),
@@ -635,33 +636,56 @@ def recommend_allocations_adapter(
     runner: BoundedEngineRunner | None = None,
     loader: Any = _load,
 ) -> tuple[tuple[ValidatedAllocationRecommendation, ...], tuple[dict[str, Any], ...]]:
-    """Run Arpit's allocation planner with strict unit matching and stock conservation checks."""
+    """Run Arpit's allocation planner with strict unit matching, expiry, and silent-zone context."""
     cfg = settings or Settings()
     exec_runner = runner or BoundedEngineRunner(cfg.engine_concurrency)
     alloc_mod = loader("decision_engine.allocation")
     if_mod = loader("decision_engine.interfaces")
 
+    zone_by_id = {str(z["zone_id"]): z for z in silent_zones}
     sku_meta: dict[str, tuple[UUID, str]] = {}
     stock_objs = []
     avail_map: dict[str, int] = {}
     for row in stock_rows:
         sku = f"{row['resource_id']}:{row['unit']}"
         sku_meta[sku] = (UUID(str(row["resource_id"])), row["unit"])
-        st = alloc_mod.available_stock(sku, row["on_hand"], row["reserved"])
+        # Only non-expired suitable allocatable quantity enters Arpit's stock balance.
+        eff_avail = (
+            row["allocatable"] if "allocatable" in row else max(0, row["on_hand"] - row["reserved"])
+        )
+        st = alloc_mod.available_stock(sku, row["reserved"] + eff_avail, row["reserved"])
         stock_objs.append(st)
         avail_map[sku] = st.available
 
     demand_objs = []
     req_meta = []
+    covered_zones: set[str] = set()
+    zone_notes: dict[UUID, list[str]] = {}
     for row in demands_rows:
         sku = f"{row['resource_id']}:{row['unit']}"
         sku_meta.setdefault(sku, (UUID(str(row["resource_id"])), row["unit"]))
         inc_id = UUID(str(row["incident_id"]))
+        reasons = list(row["reasons"])
+        z_id = str(row["zone_id"]) if row.get("zone_id") else None
+        z_info = zone_by_id.get(z_id) if z_id else None
+        emerg = bool(row["emergency_review"])
+        if z_info:
+            covered_zones.add(z_id)
+            if z_info.get("outreach_candidate") or z_info.get("suspected_unmet_demand"):
+                emerg = True
+                note = (
+                    f"Silent-zone assessment {z_info.get('assessment_id', '')}: "
+                    f"classification={z_info['classification']}, "
+                    f"risk={z_info['estimated_risk']}, "
+                    f"outreach={z_info['outreach_candidate']}"
+                )
+                reasons.append(note)
+                zone_notes.setdefault(inc_id, []).append(note)
         gross = if_mod.Demand(
             village_id=inc_id,
             sku=sku,
             quantity=row["gross_quantity"],
-            priority=if_mod.Priority(row["priority_score"], tuple(row["reasons"])),
+            priority=if_mod.Priority(row["priority_score"], tuple(reasons)),
         )
         net = alloc_mod.outstanding_demand(
             gross, reserved=row["reserved_quantity"], fulfilled=row["fulfilled_quantity"]
@@ -673,12 +697,31 @@ def recommend_allocations_adapter(
                     village_id=inc_id,
                     sku=sku,
                     waiting_minutes=row["waiting_minutes"],
-                    emergency_review=bool(row["emergency_review"]),
+                    emergency_review=emerg,
                 )
             )
 
+    silent_escalations = [
+        {
+            "zone_id": z["zone_id"],
+            "incident_id": None,
+            "critical": bool(
+                z.get("outreach_candidate") or z.get("estimated_risk") in ("urgent", "high")
+            ),
+            "reachable": None,
+            "classification": z["classification"],
+            "estimated_risk": z["estimated_risk"],
+            "recommended_action": z["recommended_action"],
+            "reasons": list(z.get("reason_codes", ()))
+            + ["Underserved silent zone requires outreach / contingency verification"],
+        }
+        for zid, z in zone_by_id.items()
+        if zid not in covered_zones
+        and (z.get("outreach_candidate") or z.get("suspected_unmet_demand"))
+    ]
+
     if not demand_objs:
-        return (), ()
+        return (), tuple(silent_escalations)
 
     constraints = alloc_mod.Constraints(
         requests=tuple(req_meta),
@@ -706,18 +749,33 @@ def recommend_allocations_adapter(
                 resource_id=res_id,
                 unit=unit,
                 quantity=a.quantity,
-                reasons=a.reasons,
+                reasons=tuple(a.reasons) + tuple(zone_notes.get(a.village_id, ())),
             )
         )
     escalations = tuple(
-        {
-            "incident_id": str(o.demand.village_id),
-            "sku": o.demand.sku,
-            "unmet": o.unmet,
-            "critical": o.critical,
-            "reachable": o.reachable,
-            "reasons": list(o.reasons),
-        }
-        for o in plan.escalations
+        [
+            {
+                "incident_id": str(o.demand.village_id),
+                "sku": o.demand.sku,
+                "unmet": o.unmet,
+                "critical": o.critical,
+                "reachable": o.reachable,
+                "reasons": list(o.reasons),
+            }
+            for o in plan.escalations
+        ]
+        + [
+            {
+                "incident_id": str(o.demand.village_id),
+                "sku": o.demand.sku,
+                "unmet": o.unmet,
+                "critical": o.critical,
+                "reachable": False,
+                "reasons": list(o.reasons),
+            }
+            for o in plan.unreachable
+            if o not in plan.escalations
+        ]
+        + silent_escalations
     )
     return tuple(recs), escalations
