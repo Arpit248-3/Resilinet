@@ -11,6 +11,7 @@ from sqlalchemy import text
 from backend import responders
 from backend.maintenance import DEMO_DISASTER
 from backend.persistence.db import now, stamp
+from backend.privacy import build_report_preview
 from backend.router import errors
 from backend.schemas import V1
 from backend.security import Required, authorize, reading
@@ -96,16 +97,19 @@ class Report(BaseModel):
     received_at: str
     late: bool
     processing: str
+    assessment_status: Literal["pending", "failed", "available", "unavailable"] = "pending"
     urgency_score: float | None
     confidence_score: float | None
-    latitude: float | None = None
-    longitude: float | None = None
-    accuracy_m: float | None = None
-    location_status: Literal["reported", "unavailable"] = "unavailable"
-    location_source: str | None = None
-    location_captured_at: str | None = None
-    landmark: str | None = None
+    summary: str | None = None
+    needs: list[str] | None = None
+    categories: list[str] | None = None
+    requires_review: bool | None = None
+    emergency_review: bool | None = None
+    review_reasons: list[str] | None = None
     zone_id: UUID | None = None
+    zone_name: str | None = None
+    landmark: str | None = None
+    location_status: str = "unavailable"
 
 
 class Task(BaseModel):
@@ -208,16 +212,17 @@ SECTIONS = {
     "reports": f"""
     select r.event_id,ifnull(l.version,0) link_version,l.incident_id,r.received_at,e.late,
     j.status processing,x.urgency_score,x.confidence_score,
-    coalesce(rl.latitude,r.latitude) latitude,
-    coalesce(rl.longitude,r.longitude) longitude,
-    coalesce(rl.accuracy_m,r.accuracy_m) accuracy_m,
+    x.output_json,x.emergency_review x_emergency_review,x.requires_review x_requires_review,
     case when coalesce(rl.latitude,r.latitude) is not null and coalesce(rl.longitude,r.longitude) is not null
-    then 'reported' else 'unavailable' end location_status,
-    rl.location_source,rl.location_captured_at,rl.landmark,rl.zone_id
+    then 1 else 0 end has_coords,
+    rl.landmark,coalesce(rl.zone_id,iis.zone_id) zone_id,z.name zone_name
     from reports r join sos_events e using(disaster_id,event_id)
     left join report_locations rl using(disaster_id,event_id)
     left join ({LINKS}) l using(disaster_id,event_id)
-    join jobs j using(disaster_id,event_id) left join report_intelligence x using(disaster_id,job_id)
+    left join incident_intelligence_state iis on iis.disaster_id=r.disaster_id and iis.incident_id=l.incident_id
+    left join zones z on z.disaster_id=r.disaster_id and z.zone_id=coalesce(rl.zone_id,iis.zone_id)
+    join jobs j using(disaster_id,event_id)
+    left join report_intelligence x on x.disaster_id=j.disaster_id and x.job_id=j.job_id and x.status='active'
     where r.disaster_id=:d and j.input_version=(select max(input_version) from jobs
     where disaster_id=:d and event_id=r.event_id)
     and (:since is null or r.received_at>=:since)
@@ -313,6 +318,33 @@ Snapshot = Annotated[tuple, Depends(snapshot)]
 def page(data, key):
     s, params = data
     rows = s.execute(text(SECTIONS[key] + " limit :limit offset :offset"), params).mappings().all()
+    if key == "reports":
+        projected = []
+        for r in rows:
+            preview = build_report_preview(
+                processing_status=r["processing"],
+                active_output_json=r["output_json"],
+                emergency_review_col=r["x_emergency_review"],
+                requires_review_col=r["x_requires_review"],
+                landmark=r["landmark"],
+                has_coords=bool(r["has_coords"]),
+            )
+            projected.append(
+                {
+                    "event_id": r["event_id"],
+                    "link_version": r["link_version"],
+                    "incident_id": r["incident_id"],
+                    "received_at": r["received_at"],
+                    "late": bool(r["late"]),
+                    "processing": r["processing"],
+                    "urgency_score": r["urgency_score"],
+                    "confidence_score": r["confidence_score"],
+                    "zone_id": r["zone_id"],
+                    "zone_name": r["zone_name"],
+                    **preview,
+                }
+            )
+        return projected
     if key == "incidents" and rows:
         locs = responders.incident_locations_tx(s, params["d"], [r["incident_id"] for r in rows])
         out = []

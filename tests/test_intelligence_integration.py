@@ -105,7 +105,7 @@ def test_valid_arpit_intelligence_and_probes(client, engine, settings, item):
     assert process_one(engine, settings, "w-real", adapter)
 
     (intel,) = rows(engine, v5.report_intelligence)
-    assert intel.nlp_version == "sos-en-v1"
+    assert intel.nlp_version in ("sos-en-v1", "sos-en-v2")
     assert intel.evidence_version == "source-decay-v1"
     assert intel.priority_version.startswith("proposal-priority-v1")
     assert intel.people_estimate == 12

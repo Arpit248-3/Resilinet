@@ -176,6 +176,15 @@ class ReportDetailView(V1):
     processing_status: str | None = None
     dependency_state: str | None = None
     incident_id: UUID | None = None
+    assessment_status: Literal["pending", "failed", "available", "unavailable"] | None = None
+    summary: str | None = None
+    needs: list[str] | None = None
+    categories: list[str] | None = None
+    requires_review: bool | None = None
+    emergency_review: bool | None = None
+    review_reasons: list[str] | None = None
+    zone_name: str | None = None
+    assessed_location_status: str | None = None
 
 
 class ErrorResponse(V1):

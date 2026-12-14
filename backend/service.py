@@ -27,7 +27,9 @@ from backend.persistence.v1 import (
 from backend.persistence.v2 import assignments, zones
 from backend.persistence.v3 import capabilities
 from backend.persistence.v4 import events, transitions
+from backend.persistence.v5 import incident_intelligence_state, report_intelligence
 from backend.persistence.v9 import report_locations
+from backend.privacy import build_report_preview
 from backend.schemas import (
     SOS,
     Ack,
@@ -194,14 +196,68 @@ def get_report_detail(
                 zone_id=UUID(zone_raw) if zone_raw else None,
             )
         entry = dependencies.lookup(s, scope, event)
-        state = s.scalar(
-            select(jobs.c.status)
+        latest_job = s.execute(
+            select(jobs.c.job_id, jobs.c.status)
             .filter_by(disaster_id=scope, event_id=event)
             .order_by(jobs.c.input_version.desc())
             .limit(1)
-        )
+        ).first()
+        state = latest_job.status if latest_job else None
         proc = "blocked" if entry and entry.status == "pending_dependency" else state
         link = current_link(s, scope, entry.root_id) if entry and entry.root_id else None
+        coord_preview: dict = {}
+        if actor.role == "coordinator":
+            inc_zone_id = (
+                s.scalar(
+                    select(incident_intelligence_state.c.zone_id).filter_by(
+                        disaster_id=scope, incident_id=link.incident_id
+                    )
+                )
+                if link and link.incident_id
+                else None
+            )
+            eff_zone_id = zone_raw or inc_zone_id
+            zone_name = (
+                s.scalar(
+                    select(zones.c.name).filter_by(disaster_id=scope, zone_id=str(eff_zone_id))
+                )
+                if eff_zone_id
+                else None
+            )
+            intel_row = (
+                s.execute(
+                    select(
+                        report_intelligence.c.output_json,
+                        report_intelligence.c.emergency_review,
+                        report_intelligence.c.requires_review,
+                    ).filter_by(
+                        disaster_id=scope,
+                        job_id=latest_job.job_id,
+                        status="active",
+                    )
+                ).first()
+                if latest_job
+                else None
+            )
+            preview = build_report_preview(
+                processing_status=state,
+                active_output_json=intel_row.output_json if intel_row else None,
+                emergency_review_col=intel_row.emergency_review if intel_row else None,
+                requires_review_col=intel_row.requires_review if intel_row else None,
+                landmark=landmark,
+                has_coords=(lat is not None and lon is not None),
+            )
+            coord_preview = {
+                "assessment_status": preview["assessment_status"],
+                "summary": preview["summary"],
+                "needs": preview["needs"],
+                "categories": preview["categories"],
+                "requires_review": preview["requires_review"],
+                "emergency_review": preview["emergency_review"],
+                "review_reasons": preview["review_reasons"],
+                "zone_name": zone_name,
+                "assessed_location_status": preview["location_status"],
+            }
         return ReportDetailView(
             schema_version=1,
             event_id=UUID(row.event_id),
@@ -220,6 +276,7 @@ def get_report_detail(
             processing_status=proc,
             dependency_state=entry.status if entry else None,
             incident_id=UUID(link.incident_id) if link and link.incident_id else None,
+            **coord_preview,
         )
 
 

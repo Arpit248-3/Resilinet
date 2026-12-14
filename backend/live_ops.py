@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, field
 from sqlalchemy import Engine
 
 from backend.config import Settings
-from backend.engine_adapter import BoundedEngineRunner
+from backend.engine_adapter import BoundedEngineRunner, build_structured_location
 from backend.errors import Problem
-from backend.schemas import V1, Model
+from backend.schemas import V1, Location, Model
 from backend.security import Identity, authorize, reading
 from backend.throttle import Limiter
 
@@ -27,6 +27,7 @@ def _check_finite(val: float | None, name: str) -> float | None:
 class LiveAnalyzeRequest(V1):
     text: str = Field(min_length=1, max_length=4000, pattern=r"\S")
     locale: str = Field(default="en-IN", min_length=2, max_length=32)
+    location: Location | None = None
 
 
 class LiveFindingView(BaseModel):
@@ -60,6 +61,10 @@ class LiveAnalyzeResponse(V1):
     classifier_abstention: str | None
     reasons: list[str]
     limitations: str
+    location_status: str = "unknown"
+    device_location_present: bool = False
+    reported_incident_location_present: bool = False
+    verified_location: bool = False
 
 
 class VillageLevelOverride(Model):
@@ -192,14 +197,19 @@ def analyze_live_sos(
         limiter.check("intel_live", actor.user, settings.account_limit)
 
     try:
+        from intelligence import interfaces as intel_if
         from intelligence import review_sos
-        from intelligence.interfaces import SosInput
     except Exception as exc:
         raise Problem(503, "engine_unavailable") from exc
 
+    structured_loc, loc_reasons = build_structured_location(intel_if, item.location)
     try:
         review = runner.run(
-            lambda: review_sos(SosInput(text=item.text, locale=item.locale)),
+            lambda: review_sos(
+                intel_if.SosInput(
+                    text=item.text, locale=item.locale, structured_location=structured_loc
+                )
+            ),
             timeout_seconds=settings.engine_timeout_seconds,
         )
     except ValueError as exc:
@@ -209,6 +219,7 @@ def analyze_live_sos(
 
     ext = review.extraction
     pred = review.prediction
+    merged_review_reasons = list(dict.fromkeys([*loc_reasons, *review.review_reasons]))
     return LiveAnalyzeResponse(
         schema_version=1,
         disaster_id=UUID(scope),
@@ -233,13 +244,19 @@ def analyze_live_sos(
         ],
         unknown_fields=list(ext.unknown_fields),
         contradictions=list(ext.contradictions),
-        review_reasons=list(review.review_reasons),
-        requires_review=bool(review.requires_review),
+        review_reasons=merged_review_reasons,
+        requires_review=bool(review.requires_review or merged_review_reasons),
         classifier_labels=list(pred.labels),
         classifier_coverage=pred.coverage,
         classifier_abstention=pred.abstention,
         reasons=list(ext.analysis.reasons),
         limitations=ext.limitations,
+        location_status=getattr(ext, "location_status", "unknown"),
+        device_location_present=bool(getattr(ext, "device_location_present", False)),
+        reported_incident_location_present=bool(
+            getattr(ext, "reported_incident_location_present", False)
+        ),
+        verified_location=bool(getattr(ext, "verified_location", False)),
     )
 
 

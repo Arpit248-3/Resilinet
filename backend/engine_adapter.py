@@ -5,10 +5,11 @@ explicitly as unavailable rather than falling back to synthetic fixture outputs.
 """
 
 import hashlib
+import math
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from threading import BoundedSemaphore
 from typing import Any, Literal
@@ -82,6 +83,8 @@ class PeerObservation:
     incident_id: UUID | None = None
     coordinates: tuple[float, float] | None = None
     affected_people: int | None = None
+    landmark: str | None = None
+    location_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,11 @@ class AnalysisSnapshot:
     requested_units: int | None = None
     fulfilled_units: int | None = None
     locale: str = "en-IN"
+    location_source: str | None = None
+    location_accuracy_m: float | None = None
+    location_captured_at: datetime | None = None
+    landmark: str | None = None
+    location_verified: bool = False
 
     @property
     def fingerprint(self) -> str:
@@ -123,6 +131,30 @@ class AnalysisSnapshot:
             "as_of": self.as_of.astimezone(UTC).isoformat(timespec="microseconds"),
             "source_key": self.source_key,
             "coordinates": list(self.coordinates) if self.coordinates else None,
+            **(
+                {
+                    "location_source": self.location_source,
+                    "location_accuracy_m": self.location_accuracy_m,
+                    "location_captured_at": (
+                        self.location_captured_at.astimezone(UTC).isoformat(timespec="microseconds")
+                        if self.location_captured_at
+                        else None
+                    ),
+                    "landmark": self.landmark,
+                    "location_verified": self.location_verified,
+                }
+                if any(
+                    v is not None and v is not False
+                    for v in (
+                        self.location_source,
+                        self.location_accuracy_m,
+                        self.location_captured_at,
+                        self.landmark,
+                        self.location_verified,
+                    )
+                )
+                else {}
+            ),
             "peers": [
                 {
                     "event_id": str(p.event_id),
@@ -193,6 +225,16 @@ class ValidatedIntelligenceResult(V1):
     proposed_group_id: UUID | None = None
     grouping_candidates: tuple[GroupingCandidate, ...] = ()
     limitations: str = ""
+    location_status: Literal[
+        "unknown",
+        "text_reported",
+        "device_gps_only",
+        "structured_landmark",
+        "reported_and_device_location",
+    ] = "unknown"
+    device_location_present: bool = False
+    reported_incident_location_present: bool = False
+    verified_location: bool = False
 
     @model_validator(mode="after")
     def validate_semantics(self):
@@ -248,6 +290,142 @@ class ValidatedZoneOutput(V1):
     recommended_action: str = Field(min_length=1, max_length=512)
 
 
+def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1 = math.radians(a[0]), math.radians(a[1])
+    lat2, lon2 = math.radians(b[0]), math.radians(b[1])
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * 6371.0 * math.asin(min(1.0, math.sqrt(h)))
+
+
+def _is_finite_num(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def build_structured_location(
+    if_mod: Any,
+    location: Any | None,
+    *,
+    snapshot_coords: tuple[float, float] | None = None,
+    location_source: str | None = None,
+    location_accuracy_m: float | None = None,
+    location_captured_at: datetime | None = None,
+    landmark: str | None = None,
+    verified: bool = False,
+    report_captured_at: datetime | None = None,
+    as_of: datetime | None = None,
+):
+    """Map persisted/input SOS location fields into Arpit's StructuredLocation without trust inflation."""
+    reasons: list[str] = []
+    if location is None and snapshot_coords is None and not any(
+        v is not None for v in (location_source, location_accuracy_m, location_captured_at, landmark)
+    ):
+        return None, ()
+
+    raw_lat = getattr(location, "latitude", None) if location is not None else None
+    raw_lon = getattr(location, "longitude", None) if location is not None else None
+    if raw_lat is None and raw_lon is None and snapshot_coords is not None:
+        raw_lat, raw_lon = snapshot_coords[0], snapshot_coords[1]
+
+    raw_source = (
+        getattr(location, "source", None) if location is not None else None
+    ) or location_source or "unknown"
+    if raw_source not in {"gps", "manual", "network", "unknown"}:
+        reasons.append("Unrecognized location source normalized to unknown")
+        src = "unknown"
+    else:
+        src = raw_source
+
+    raw_acc = (
+        getattr(location, "accuracy_m", None)
+        if location is not None and getattr(location, "accuracy_m", None) is not None
+        else location_accuracy_m
+    )
+    acc: float | None = None
+    if raw_acc is not None:
+        if _is_finite_num(raw_acc) and 0.0 <= float(raw_acc) <= 1_000_000.0:
+            acc = float(raw_acc)
+        else:
+            reasons.append("Invalid GPS accuracy metadata ignored; confirm location precision")
+
+    coords: tuple[float, float] | None = None
+    if (raw_lat is None) != (raw_lon is None):
+        reasons.append("Unpaired GPS coordinates ignored; confirm incident location")
+    elif raw_lat is not None and raw_lon is not None:
+        if (
+            _is_finite_num(raw_lat)
+            and _is_finite_num(raw_lon)
+            and -90.0 <= float(raw_lat) <= 90.0
+            and -180.0 <= float(raw_lon) <= 180.0
+        ):
+            cand = (float(raw_lat), float(raw_lon))
+            if cand == (0.0, 0.0) and src == "unknown" and (acc is None or acc > 100_000.0):
+                reasons.append("Placeholder (0, 0) coordinates ignored; confirm location manually")
+            else:
+                coords = cand
+        else:
+            reasons.append("Out-of-range or non-finite coordinates ignored; confirm incident site")
+
+    raw_landmark = (
+        getattr(location, "landmark", None)
+        if location is not None and getattr(location, "landmark", None) is not None
+        else landmark
+    )
+    clean_landmark = (
+        raw_landmark.strip()[:256] if isinstance(raw_landmark, str) and raw_landmark.strip() else None
+    )
+
+    raw_cap = (
+        getattr(location, "captured_at", None)
+        if location is not None and getattr(location, "captured_at", None) is not None
+        else location_captured_at
+    )
+    loc_cap: datetime | None = None
+    if isinstance(raw_cap, datetime):
+        if raw_cap.tzinfo is None:
+            loc_cap = raw_cap.replace(tzinfo=UTC)
+            reasons.append("Location timestamp lacked timezone; treated as uncertain")
+        else:
+            loc_cap = raw_cap.astimezone(UTC)
+
+    if loc_cap is not None:
+        if report_captured_at is not None:
+            rep_utc = report_captured_at.astimezone(UTC)
+            if loc_cap > rep_utc + timedelta(minutes=5):
+                reasons.append("Location timestamp ahead of report capture; verify incident site")
+            elif rep_utc - loc_cap > timedelta(hours=6):
+                reasons.append("Attached GPS fix is stale relative to report capture")
+        if as_of is not None:
+            as_utc = as_of.astimezone(UTC)
+            if loc_cap > as_utc + timedelta(minutes=5):
+                reasons.append("Location timestamp is in the future relative to server assessment")
+
+    if (
+        coords is None
+        and clean_landmark is None
+        and acc is None
+        and loc_cap is None
+        and src == "unknown"
+        and not verified
+    ):
+        return None, tuple(dict.fromkeys(reasons))
+
+    # Citizen/device SOS metadata never self-verifies incident truth; only trusted verification flag counts.
+    struct_cls = getattr(if_mod, "StructuredLocation", None)
+    if struct_cls is None:
+        return None, tuple(dict.fromkeys(reasons))
+    loc_obj = struct_cls(
+        has_coordinates=coords is not None,
+        accuracy_m=acc,
+        source=src,
+        landmark=clean_landmark,
+        captured_at=loc_cap,
+        verified=bool(verified),
+        coordinates=coords,
+    )
+    return loc_obj, tuple(dict.fromkeys(reasons))
+
+
 class ArpitIntelligenceAdapter:
     """Compose Arpit's SOS extraction, evidence fusion, grouping comparison, and priority engine."""
 
@@ -293,12 +471,32 @@ class ArpitIntelligenceAdapter:
             ),
         )
         as_of = snap.as_of.astimezone(UTC)
-        sos_input = if_mod.SosInput(event.text, snap.locale)
+        loc_cls = getattr(if_mod, "StructuredLocation", None)
+        structured_loc = None
+        loc_review_flags: tuple[str, ...] = ()
+        if loc_cls is not None:
+            structured_loc, loc_review_flags = build_structured_location(
+                if_mod,
+                event.location,
+                snapshot_coords=snap.coordinates,
+                location_source=snap.location_source,
+                location_accuracy_m=snap.location_accuracy_m,
+                location_captured_at=snap.location_captured_at,
+                landmark=snap.landmark,
+                verified=snap.location_verified,
+                report_captured_at=event.captured_at,
+                as_of=as_of,
+            )
+            sos_input = if_mod.SosInput(
+                event.text, snap.locale, structured_location=structured_loc
+            )
+        else:
+            sos_input = if_mod.SosInput(event.text, snap.locale)
         timeout = self.settings.engine_timeout_seconds
 
         def execute_pipeline():
             details = sos_mod.extract_sos(sos_input)
-            review_flags = list(details.review_reasons)
+            review_flags = [*loc_review_flags, *details.review_reasons]
             try:
                 cls_review = cls_mod.review_sos(sos_input)
                 for r in cls_review.review_reasons:
@@ -346,9 +544,42 @@ class ArpitIntelligenceAdapter:
                 if len(peer.text) > 4000:
                     review_flags.append("Peer report exceeds NLP limit for grouping comparison")
                     continue
+                peer_loc, _ = build_structured_location(
+                    if_mod,
+                    None,
+                    snapshot_coords=peer.coordinates,
+                    location_source=peer.location_source,
+                    landmark=peer.landmark,
+                    report_captured_at=peer.observed_at,
+                    as_of=as_of,
+                )
+                if snap.incident_id is not None and peer.incident_id == snap.incident_id:
+                    if (
+                        structured_loc
+                        and structured_loc.landmark
+                        and peer.landmark
+                        and structured_loc.landmark.casefold() != peer.landmark.strip().casefold()
+                    ):
+                        review_flags.append(
+                            "Conflicting landmarks across linked observations; verify incident site"
+                        )
+                    if (
+                        structured_loc
+                        and structured_loc.coordinates is not None
+                        and peer.coordinates is not None
+                        and _haversine_km(structured_loc.coordinates, peer.coordinates) > 2.0
+                    ):
+                        review_flags.append(
+                            "Linked observations report distant coordinates; verify incident site"
+                        )
+                peer_report = (
+                    if_mod.SosInput(peer.text, peer.locale, structured_location=peer_loc)
+                    if peer_loc is not None
+                    else if_mod.SosInput(peer.text, peer.locale)
+                )
                 peer_obs = ev_mod.Observation(
                     id=peer.event_id,
-                    report=if_mod.SosInput(peer.text, peer.locale),
+                    report=peer_report,
                     observed_at=peer.observed_at.astimezone(UTC),
                     village_id=snap.zone.zone_id if snap.zone else None,
                     independent_source_key=peer.source_key,
@@ -475,6 +706,12 @@ class ArpitIntelligenceAdapter:
                 "proposed_group_id": proposed_group,
                 "grouping_candidates": tuple(candidates),
                 "limitations": details.limitations,
+                "location_status": getattr(details, "location_status", "unknown"),
+                "device_location_present": bool(getattr(details, "device_location_present", False)),
+                "reported_incident_location_present": bool(
+                    getattr(details, "reported_incident_location_present", False)
+                ),
+                "verified_location": bool(getattr(details, "verified_location", False)),
             }
 
         raw = self.runner.run(execute_pipeline, timeout_seconds=timeout)

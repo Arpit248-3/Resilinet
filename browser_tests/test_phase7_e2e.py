@@ -190,7 +190,8 @@ def test_phase7_gps_unseen_ai_map_and_restart_durability(live_env):
     has(coord, "Processing: completed")
     has(coord, "Emergency review cue")
     has(coord, "Received ")
-    has(coord, "Emergency summary and resource categories require incident triage or authorized report preview.")
+    has(coord, "Summary: Needs:")
+    has(coord, "Area: Willow Bend")
     body_text = coord.locator("body").inner_text()
     assert "Four people are trapped upstairs" not in body_text
     assert "12.9125" not in body_text
