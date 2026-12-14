@@ -173,7 +173,7 @@ function App() {
                 </div>
               }
             >
-              <Console screen={current} focus={focus} />
+              <Console screen={current} focus={focus} rawScreen={screen} />
             </Suspense>
           </ScreenBoundary>
         )}
