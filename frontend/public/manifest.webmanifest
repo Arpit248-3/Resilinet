@@ -1,0 +1,13 @@
+{
+  "id": "/",
+  "name": "ResiliNet Citizen SOS",
+  "short_name": "ResiliNet",
+  "start_url": "/#citizen",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0a121e",
+  "background_color": "#0a101b",
+  "icons": [
+    { "src": "/mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

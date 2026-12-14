@@ -1,0 +1,91 @@
+{
+  "actor_id": "00000000-0000-4000-8000-000000000501",
+  "incident_id": "00000000-0000-4000-8000-000000000500",
+  "server_time": "2026-12-14T09:05:00Z",
+  "request": {
+    "events": [
+      {
+        "event_id": "00000000-0000-4000-8000-000000000101",
+        "schema_version": 1,
+        "kind": "report.created",
+        "observed_at": "2026-12-14T09:00:00Z",
+        "payload": {
+          "village_id": "00000000-0000-4000-8000-000000000001",
+          "text": "Four people trapped on a roof. Water is rising.",
+          "locale": "en-IN"
+        }
+      },
+      {
+        "event_id": "00000000-0000-4000-8000-000000000102",
+        "schema_version": 1,
+        "kind": "report.created",
+        "observed_at": "2026-12-14T09:00:00Z",
+        "payload": {
+          "village_id": "00000000-0000-4000-8000-000000000003",
+          "text": "Changed text for the existing report.",
+          "locale": "en-IN"
+        }
+      },
+      {
+        "event_id": "00000000-0000-4000-8000-000000000104",
+        "schema_version": 1,
+        "kind": "report.created",
+        "observed_at": "2026-12-14T09:00:00Z",
+        "payload": {
+          "village_id": "00000000-0000-4000-8000-000000000005",
+          "text": "More food needed at the school.",
+          "locale": "en-IN"
+        }
+      },
+      {
+        "event_id": "00000000-0000-4000-8000-000000000105",
+        "schema_version": 1,
+        "kind": "report.created",
+        "observed_at": "2026-12-14T09:00:00Z",
+        "payload": {
+          "village_id": "00000000-0000-4000-8000-000000000999",
+          "text": "Unknown village in the field queue.",
+          "locale": "en-IN"
+        }
+      }
+    ]
+  },
+  "response": {
+    "acks": [
+      {
+        "event_id": "00000000-0000-4000-8000-000000000101",
+        "status": "replayed",
+        "committed_at": "2026-12-14T09:00:00Z",
+        "error": null
+      },
+      {
+        "event_id": "00000000-0000-4000-8000-000000000102",
+        "status": "conflict",
+        "committed_at": null,
+        "error": {
+          "code": "state_conflict",
+          "message": "Operation conflicts with current state",
+          "request_id": "00000000-0000-4000-8000-000000000901",
+          "details": []
+        }
+      },
+      {
+        "event_id": "00000000-0000-4000-8000-000000000104",
+        "status": "committed",
+        "committed_at": "2026-12-14T09:05:00Z",
+        "error": null
+      },
+      {
+        "event_id": "00000000-0000-4000-8000-000000000105",
+        "status": "rejected",
+        "committed_at": null,
+        "error": {
+          "code": "not_found",
+          "message": "Resource not found",
+          "request_id": "00000000-0000-4000-8000-000000000901",
+          "details": []
+        }
+      }
+    ]
+  }
+}

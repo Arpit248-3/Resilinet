@@ -1,0 +1,12 @@
+fastapi==0.135.1
+pydantic==2.12.5
+uvicorn==0.41.0
+SQLAlchemy==2.0.48
+cryptography==46.0.5
+networkx==3.6.1
+pytest==9.0.2
+anyio==4.16.0
+httpx==0.28.1
+openapi-spec-validator==0.7.2
+jsonschema==4.26.0
+PyYAML==6.0.4

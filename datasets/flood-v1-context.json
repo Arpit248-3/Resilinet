@@ -1,0 +1,59 @@
+{
+  "version": "flood-v1",
+  "incident": {
+    "id": "00000000-0000-4000-8000-000000000500",
+    "name": "Synthetic flood exercise"
+  },
+  "users": [
+    {"id": "00000000-0000-4000-8000-000000000501", "username": "demo-citizen", "role": "citizen"},
+    {"id": "00000000-0000-4000-8000-000000000502", "username": "demo-responder", "role": "responder"},
+    {"id": "00000000-0000-4000-8000-000000000503", "username": "demo-coordinator", "role": "coordinator"},
+    {"id": "00000000-0000-4000-8000-000000000504", "username": "demo-auditor", "role": "auditor"}
+  ],
+  "signing_key": {
+    "id": "00000000-0000-4000-8000-000000000601",
+    "issuer_id": "00000000-0000-4000-8000-000000000502",
+    "algorithm": "Ed25519",
+    "public_key": "R6uIjYcFCxRAWGJ0NzDy98sapPB-Pakb0s-9yrhKYNE",
+    "revoked_at": null
+  },
+  "demands": [
+    {"village_id": "00000000-0000-4000-8000-000000000001", "sku": "water_pack", "quantity": 12},
+    {"village_id": "00000000-0000-4000-8000-000000000003", "sku": "water_pack", "quantity": 15},
+    {"village_id": "00000000-0000-4000-8000-000000000005", "sku": "food_box", "quantity": 20}
+  ],
+  "evidence_signals": [
+    {
+      "id": "00000000-0000-4000-8000-000000000801",
+      "village_id": "00000000-0000-4000-8000-000000000001",
+      "source": "citizen",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "independent_source_key": "synthetic-household-a",
+      "supports_claim": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000802",
+      "village_id": "00000000-0000-4000-8000-000000000001",
+      "source": "citizen",
+      "observed_at": "2026-12-14T09:00:00Z",
+      "independent_source_key": "synthetic-household-a",
+      "supports_claim": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000803",
+      "village_id": "00000000-0000-4000-8000-000000000001",
+      "source": "field_team",
+      "observed_at": "2026-12-14T08:55:00Z",
+      "independent_source_key": "synthetic-team-b",
+      "supports_claim": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000804",
+      "village_id": "00000000-0000-4000-8000-000000000001",
+      "source": "hazard_feed",
+      "observed_at": "2026-12-13T09:00:00Z",
+      "independent_source_key": "synthetic-feed-c",
+      "supports_claim": false
+    }
+  ]
+}
