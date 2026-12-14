@@ -7,11 +7,18 @@ import field from './fixtures/field.json'
 
 export const directory = field.villages
 type State='queued'|'sending'|'acknowledged'|'needs_review'
+export type DeviceGps = {
+  latitude: number
+  longitude: number
+  accuracy_m: number
+  captured_at: string
+}
 export type Entry = Scope & {
   event_id:string; event:Event; queued_at:string; state:State
   attempts:number; committed_at:string|null; error_code:string|null
   last_attempt_at:string|null; next_attempt_at:string|null
   claim:string|null; receipt:Ack['status']|null; local_only:boolean; single:boolean
+  gps?:DeviceGps|null
 }
 
 const db = new Dexie(demo?'resilinet-flood-demo':'resilinet-citizen-'+apiBase)
@@ -25,7 +32,7 @@ function partition(scope:Scope){
   return table.where('[actor_id+incident_id]').equals([scope.actor_id,scope.incident_id])
 }
 
-export async function enqueue(text:string,village_id:string,scope:Scope=exercise) {
+export async function enqueue(text:string,village_id:string,scope:Scope=exercise,gps:DeviceGps|null=null) {
   if(!directory.some(v=>v.id===village_id)||!text.trim())throw Error('Invalid request')
   const event = ReportEvent.parse({event_id:crypto.randomUUID(),schema_version:1,kind:'report.created',
     observed_at:new Date().toISOString(),payload:{text,village_id,locale:'en-IN'}})
@@ -33,6 +40,7 @@ export async function enqueue(text:string,village_id:string,scope:Scope=exercise
     event_id:event.event_id,actor_id:scope.actor_id,incident_id:scope.incident_id,event,
     queued_at:event.observed_at,state:'queued',attempts:0,committed_at:null,error_code:null,
     last_attempt_at:null,next_attempt_at:null,claim:null,receipt:null,local_only:false,single:false,
+    gps,
   })
   return event.event_id
 }

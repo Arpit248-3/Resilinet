@@ -8,6 +8,7 @@ from uuid import UUID
 
 from decision_engine.allocation import available_stock, plan_allocations
 from decision_engine.experiments import _PROFILES, compare, prepare
+from decision_engine.orchestrator import build_operational_briefing
 from decision_engine.priority import PriorityCase, PriorityContext, assess_priority
 from decision_engine.routing import plan_route
 from decision_engine.silent_zones import ZoneObservation, assess_zone
@@ -274,6 +275,23 @@ def _capture_state(
                 "evidence": evidence_by_village.get(vid),
             }
 
+    fcfs_summary = _plan_metrics(fcfs_plan, inputs.stock)
+    prio_summary = _plan_metrics(priority_plan, inputs.stock)
+    briefing = build_operational_briefing(
+        as_of=cut,
+        villages=data["villages"],
+        priority_reviews={
+            r["village_id"]: analysis[r["id"]]["priority"]
+            for r in data["reports"]
+            if r["id"] in analysis
+        },
+        zone_reviews=zone_reviews,
+        evidence_reviews=evidence_by_village,
+        route_reviews=route_reviews,
+        fcfs=fcfs_summary,
+        priority=prio_summary,
+    )
+
     return {
         "id": state_id,
         "label": label,
@@ -293,10 +311,11 @@ def _capture_state(
         "analysis": analysis,
         "evidenceByVillage": evidence_by_village,
         "allocation": {
-            "fcfs": _plan_metrics(fcfs_plan, inputs.stock),
-            "priority": _plan_metrics(priority_plan, inputs.stock),
+            "fcfs": fcfs_summary,
+            "priority": prio_summary,
         },
         "suggestions": [asdict(a) for a in priority_plan.recommendations],
+        "briefing": asdict(briefing),
     }
 
 

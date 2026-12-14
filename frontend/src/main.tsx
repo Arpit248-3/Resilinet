@@ -33,10 +33,16 @@ class ScreenBoundary extends Component<{ children: ReactNode; screen: string }> 
   }
 }
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
 function App() {
   const [hash, setHash] = useState(location.hash)
   const [menu, setMenu] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
+  const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null)
   const [screen, focus] = hash.slice(1).split('/')
   const field = screen === 'citizen'
   const shell=useShell()
@@ -49,13 +55,22 @@ function App() {
       window.scrollTo(0, 0)
     }
     const network = () => setOnline(navigator.onLine)
+    const onInstallPrompt = (e: Event) => {
+      e.preventDefault()
+      setInstallEvent(e as InstallPromptEvent)
+    }
+    const onInstalled = () => setInstallEvent(null)
     window.addEventListener('hashchange', navigate)
     window.addEventListener('online', network)
     window.addEventListener('offline', network)
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    window.addEventListener('appinstalled', onInstalled)
     return () => {
       window.removeEventListener('hashchange', navigate)
       window.removeEventListener('online', network)
       window.removeEventListener('offline', network)
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
     }
   }, [])
   useEffect(() => {
@@ -135,7 +150,17 @@ function App() {
       )}
       <main id="main" tabIndex={-1}>
         {field ? (
-          <Citizen sync={sync} shell={shell} />
+          <Citizen
+            sync={sync}
+            shell={shell}
+            canInstall={!!installEvent}
+            onInstall={async () => {
+              if (!installEvent) return
+              await installEvent.prompt()
+              await installEvent.userChoice
+              setInstallEvent(null)
+            }}
+          />
         ) : (
           <ScreenBoundary screen={current.key}>
             <Suspense

@@ -246,3 +246,31 @@ test('multiple offline SOS reports keep unique UUIDs across offline reload and c
   await expect(page.getByText(/3 received/)).toBeVisible()
   expect((await entries(page)).map(r=>r.event_id)).toEqual(ids)
 })
+
+test('consented offline GPS capture persists across reload and plots on WGS84 geographic map',async({page,context})=>{
+  const external:string[]=[]
+  page.on('request',r=>{
+    if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:4173/'))external.push(r.url())
+  })
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({latitude:12.9125,longitude:77.5231,accuracy:18})
+  await openOffline(page)
+  await page.getByRole('button',{name:'Capture device GPS'}).click()
+  await expect(page.getByText(/12\.91250° N, 77\.52310° E/)).toBeVisible()
+  await report(page,'Offline GPS test at north bank')
+  await page.reload()
+  await expect(page.getByText('Ready offline')).toBeVisible()
+  await summary(page).click()
+  await expect(page.getByText(/Device GPS · 12\.91250° N, 77\.52310° E/)).toBeVisible()
+  const saved=await entries(page)
+  expect(saved).toHaveLength(1)
+  expect(saved[0].gps?.accuracy_m).toBe(18)
+  expect(ReportEvent.safeParse(saved[0].event).success).toBe(true)
+
+  // Verify geographic map renders citizen GPS pin without external tile calls while offline
+  await page.goto('/#command')
+  await page.getByRole('button',{name:'Switch to WGS84 geographic view'}).click()
+  await expect(page.getByText(/WGS84 geographic plot · Fictional routes/)).toBeVisible()
+  await expect(page.getByText(/Citizen GPS \(1\)/)).toBeVisible()
+  expect(external).toEqual([])
+})

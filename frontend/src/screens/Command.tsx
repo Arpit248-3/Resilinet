@@ -20,7 +20,7 @@ import {
 import { type Operations, demo } from '@/api/client'
 import { clock, code, go, pct, words } from '@/lib/utils'
 import { Priority, SiteDetail } from '@/components/Details'
-import { RegionMap } from '@/components/RegionMap'
+import { RegionMap, type GpsCapture } from '@/components/RegionMap'
 import { Button } from '@/components/ui/button'
 
 type Alert = { icon: LucideIcon; color: string; title: string; copy: string; action: () => void }
@@ -116,10 +116,12 @@ export function Command({
   ops,
   available,
   pending,
+  gpsPoints = [],
 }: {
   ops: Operations
   available: number
   pending: number | string
+  gpsPoints?: GpsCapture[]
 }) {
   const [selected, open] = useState('')
   const [query, search] = useState('')
@@ -185,8 +187,8 @@ export function Command({
         <span>
           <i className={demo ? 'amber' : 'teal'} />
           {demo
-            ? 'Synthetic flood-v1 scenario · Backend live sync & reservation adapters pending integration'
-            : 'Connected to configured API snapshot'}
+            ? `Synthetic flood-v1 (${clock(ops.as_of)} UTC) · Responder telemetry & live sync pending backend`
+            : `Connected to configured API snapshot (${clock(ops.as_of)} UTC)`}
         </span>
         {totalDemand > 0 && (
           <span className="muted">
@@ -219,7 +221,7 @@ export function Command({
         ))}
       </div>
       <div className="split">
-        <RegionMap ops={ops} selectedId={selected} onSelect={open} />
+        <RegionMap ops={ops} selectedId={selected} gpsPoints={gpsPoints} onSelect={open} />
         <section className="panel alerts">
           <div className="panel-head">
             <h2>

@@ -654,6 +654,41 @@ export default function Simulation({ ops }: { ops: Operations }) {
             </section>
           </div>
 
+          <section className="panel">
+            <div className="panel-head">
+              <h2>
+                <BrainCircuit />
+                Deterministic operational briefing
+              </h2>
+              <span className="count">{clock(activeScenario.briefing.generated_at)} UTC</span>
+            </div>
+            <div className="pad stack">
+              <p>
+                <b>{activeScenario.briefing.headline}</b>
+              </p>
+              <p>{activeScenario.briefing.allocation_summary}</p>
+              {(activeScenario.briefing.critical_alerts.length > 0 ||
+                activeScenario.briefing.silent_zone_actions.length > 0 ||
+                activeScenario.briefing.routing_alerts.length > 0 ||
+                activeScenario.briefing.evidence_warnings.length > 0) && (
+                <ul className="stack-tight">
+                  {[
+                    ...activeScenario.briefing.critical_alerts,
+                    ...activeScenario.briefing.silent_zone_actions,
+                    ...activeScenario.briefing.routing_alerts,
+                    ...activeScenario.briefing.evidence_warnings,
+                  ].map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              <small className="muted">
+                Generated directly from verified Python engine structures (no generative LLM).{' '}
+                {activeScenario.briefing.caveats.join(' ')}
+              </small>
+            </div>
+          </section>
+
           <div className="two">
             <section className="panel">
               <div className="panel-head">
