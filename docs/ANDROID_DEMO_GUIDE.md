@@ -38,6 +38,15 @@
    - Grant location permission when tapping **`Capture device GPS`** (or verify fallback if declined).
    - Enable **Airplane Mode** on the phone, submit an SOS, force-close/reload Chrome while offline, confirm the UUID and GPS capture persist in IndexedDB, then disable Airplane Mode to watch automatic replay against the laptop preview server (`exercise.ts` until FastAPI is integrated).
 
-## 4. Physical Device Test Disclosure
-- **Browser Emulation Tested (`PASS`):** Verified in Chromium Playwright (`frontend/tests/offline.spec.ts:250` at `390×844` mobile & geolocation API mock).
-- **Physical Android Handset Tested (`NOT TESTED`):** Live testing on a physical Android phone over USB `adb reverse` has not been executed inside this automated session and should be verified personally by Arpit before/during presentation setup.
+## 4. Physical Device Verification Record
+- **Browser Emulation (`PASS`):** Verified in Chromium Playwright (`frontend/tests/offline.spec.ts:250` at `390×844` mobile & geolocation API mock).
+- **Physical Android Handset (`PASS` — PWA Shell, Hardware GPS, Offline Persistence & Exercise Sync):**
+  - **Device:** Motorola Edge 60 Pro (Android 17) over USB reverse tunnel (`adb reverse tcp:4173 tcp:4173`) on consistent origin `http://127.0.0.1:4173/#citizen` (exact device serial and GPS coordinates omitted for privacy).
+  - **Service Worker & Standalone PWA:** Installed cleanly and activated `resilinet-shell-5e7ac11519ea66afe825`.
+  - **Hardware GPS Capture:** Observed real device GPS acquisition reporting `±14 m` accuracy, retained in IndexedDB and payload text (`has_gps: true`) across genuine offline Airplane Mode isolation.
+  - **Offline Retention, Recovery & Duplicate Prevention:**
+    - `b3f875f0`: previously acknowledged (`committed` at `2026-12-14T07:08:57.776Z`).
+    - `657dae7c`: created offline (`Pending synchronization`, `0` prior attempts), survived offline state, auto-synchronized on USB reconnect (`attempts: 1`, `committed` at `2026-12-14T08:10:02.933Z`).
+    - `8b3f95d7`: created offline with `±14 m` hardware GPS metadata, survived `2` failed sync attempts while disconnected (`Pending synchronization`), then automatically recovered and committed on reconnect (`attempts: 3`, `committed` at `2026-12-14T08:10:02.933Z`).
+    - Replay check against the live exercise server returned HTTP `200` with `status: "replayed"` and byte-identical `committed_at` across all three UUIDs, while altered-body replay triggered `state_conflict`.
+  - **FastAPI Backend Disclosure:** These sync acknowledgements confirm Vite's in-memory loopback exercise server (`exercise.ts`); durable SQLite FastAPI persistence remains **pending backend integration**.
