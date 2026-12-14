@@ -317,8 +317,13 @@ def build_structured_location(
 ):
     """Map persisted/input SOS location fields into Arpit's StructuredLocation without trust inflation."""
     reasons: list[str] = []
-    if location is None and snapshot_coords is None and not any(
-        v is not None for v in (location_source, location_accuracy_m, location_captured_at, landmark)
+    if (
+        location is None
+        and snapshot_coords is None
+        and not any(
+            v is not None
+            for v in (location_source, location_accuracy_m, location_captured_at, landmark)
+        )
     ):
         return None, ()
 
@@ -328,8 +333,10 @@ def build_structured_location(
         raw_lat, raw_lon = snapshot_coords[0], snapshot_coords[1]
 
     raw_source = (
-        getattr(location, "source", None) if location is not None else None
-    ) or location_source or "unknown"
+        (getattr(location, "source", None) if location is not None else None)
+        or location_source
+        or "unknown"
+    )
     if raw_source not in {"gps", "manual", "network", "unknown"}:
         reasons.append("Unrecognized location source normalized to unknown")
         src = "unknown"
@@ -372,7 +379,9 @@ def build_structured_location(
         else landmark
     )
     clean_landmark = (
-        raw_landmark.strip()[:256] if isinstance(raw_landmark, str) and raw_landmark.strip() else None
+        raw_landmark.strip()[:256]
+        if isinstance(raw_landmark, str) and raw_landmark.strip()
+        else None
     )
 
     raw_cap = (
@@ -487,9 +496,7 @@ class ArpitIntelligenceAdapter:
                 report_captured_at=event.captured_at,
                 as_of=as_of,
             )
-            sos_input = if_mod.SosInput(
-                event.text, snap.locale, structured_location=structured_loc
-            )
+            sos_input = if_mod.SosInput(event.text, snap.locale, structured_location=structured_loc)
         else:
             sos_input = if_mod.SosInput(event.text, snap.locale)
         timeout = self.settings.engine_timeout_seconds

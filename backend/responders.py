@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import Engine, delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 from backend.canonical import canonical_json
 from backend.errors import Problem
@@ -27,8 +29,8 @@ from backend.persistence.v2 import assignments
 from backend.persistence.v3 import changes, commands, credentials, grants
 from backend.persistence.v4 import transitions
 from backend.persistence.v5 import incident_intelligence_state
-from backend.persistence.v6 import assignment_states
-from backend.persistence.v7 import assignment_route_states, road_nodes
+from backend.persistence.v6 import assignment_item_custody, assignment_states
+from backend.persistence.v7 import assignment_route_states, road_nodes, route_records
 from backend.persistence.v9 import (
     assignment_mission_events,
     assignment_mission_states,
@@ -37,12 +39,19 @@ from backend.persistence.v9 import (
     responder_telemetry_events,
     responder_telemetry_idempotency,
 )
+from backend.persistence.v10 import (
+    mission_lifecycle_extensions,
+    responder_active_missions,
+    responder_telemetry_metadata,
+)
 from backend.schemas import V1, ClientTime, Model
 from backend.security import Identity, authorize, reading
 from backend.service import trace
 
 Availability = Literal["available", "on_mission", "off_duty"]
 SharingStatus = Literal["active", "stopped", "unavailable"]
+LocationSource = Literal["gps", "manual", "network", "unknown"]
+TransportMode = Literal["foot", "walking", "motorcycle", "car", "truck", "boat", "unknown"]
 MissionStatus = Literal[
     "assigned",
     "acknowledged",
@@ -107,10 +116,20 @@ class MissionView(V1):
     priority_score: float | None = None
     estimated_people: int | None = None
     incident_location: GeoPointView
+    incident_location_basis: Literal["reported_centroid", "unknown"] = "unknown"
+    destination_basis: Literal["coordinator_selected_node", "unselected"] = "unselected"
+    incident_site_verified: Literal[False] = False
     destination_node_id: UUID | None = None
     destination_location: GeoPointView | None = None
     route_status: str | None = None
     route_version: int | None = None
+    route_requires_acknowledgement: bool = False
+    routing_feasibility: Literal[
+        "polyline", "straight_endpoints", "coarse_zone_only", "staging_fallback", "not_routable"
+    ] = "not_routable"
+    extended_status: str | None = None
+    decline_reason: str | None = None
+    reassignment_required: bool = False
     last_note: str | None = None
     items: list[AssignmentItemCustodyView]
 
@@ -130,23 +149,34 @@ class MissionAckRequest(V1):
 
 class MissionStatusRequest(V1):
     request_id: UUID
-    status: Literal["en_route", "arrived"]
+    status: Literal["en_route", "arrived", "held", "resumed", "aborted", "reassignment_required"]
     expected_version: StrictInt | None = Field(None, ge=1, le=2147483647)
     expected_mission_version: StrictInt | None = Field(None, ge=1, le=2147483647)
     observed_at: ClientTime | None = None
     override_reason: str | None = Field(None, min_length=3, max_length=512)
+    reason: str | None = Field(None, min_length=3, max_length=512)
     note: str | None = Field(None, min_length=1, max_length=512)
+
+
+class MissionDeclineRequest(V1):
+    request_id: UUID
+    expected_version: StrictInt | None = Field(None, ge=1, le=2147483647)
+    expected_mission_version: StrictInt | None = Field(None, ge=1, le=2147483647)
+    reason: str = Field(min_length=3, max_length=512, pattern=r"\S")
+    observed_at: ClientTime | None = None
 
 
 class ResponderAvailabilityRequest(V1):
     request_id: UUID
     availability: Availability
+    transport_mode: TransportMode | None = None
     expected_version: StrictInt | None = Field(None, ge=1, le=2147483647)
 
 
 class LocationSharingStartRequest(V1):
     request_id: UUID
     observed_at: ClientTime | None = None
+    transport_mode: TransportMode | None = None
 
 
 class LocationSharingStopRequest(V1):
@@ -155,10 +185,17 @@ class LocationSharingStopRequest(V1):
     clear_latest: StrictBool = False
 
 
+class ResponderHeartbeatRequest(V1):
+    request_id: UUID
+    availability: Availability | None = None
+    transport_mode: TransportMode | None = None
+    observed_at: ClientTime | None = None
+
+
 class ResponderProfileView(V1):
     disaster_id: UUID
     user_id: UUID
-    availability: Availability
+    availability: Availability | Literal["unknown"]
     availability_updated_at: datetime
     sharing_status: SharingStatus
     sharing_seq: int
@@ -171,6 +208,11 @@ class ResponderProfileView(V1):
     latest_accuracy_m: float | None = None
     latest_observed_at: datetime | None = None
     latest_received_at: datetime | None = None
+    location_source: LocationSource = "unknown"
+    transport_mode: TransportMode = "unknown"
+    last_heartbeat_at: datetime | None = None
+    latest_sharing_seq: int = 0
+    latest_client_seq: int | None = None
     version: int
     updated_at: datetime
 
@@ -183,6 +225,10 @@ class TelemetrySubmitRequest(V1):
     accuracy_m: float = Field(strict=True, ge=0, le=1000000)
     observed_at: ClientTime
     sharing_active: StrictBool = True
+    location_source: LocationSource = "unknown"
+    transport_mode: TransportMode | None = None
+    sharing_seq: StrictInt | None = Field(None, ge=1, le=2147483647)
+    client_seq: StrictInt | None = Field(None, ge=0, le=2147483647)
 
     @field_validator("latitude", "longitude", "accuracy_m")
     @classmethod
@@ -200,6 +246,7 @@ class TelemetryIngestResult(V1):
     rejection_reason: str | None = None
     sharing_status: SharingStatus
     position_status: PositionStatus
+    location_source: LocationSource = "unknown"
     observed_at: datetime
     received_at: datetime
 
@@ -207,15 +254,18 @@ class TelemetryIngestResult(V1):
 class ResponderPositionView(Model):
     user_id: UUID
     username: str
-    availability: Availability
+    availability: Availability | Literal["unknown"]
     sharing_status: SharingStatus
     position_status: PositionStatus
     assignment_id: UUID | None = None
     latitude: float | None = None
     longitude: float | None = None
     accuracy_m: float | None = None
+    location_source: LocationSource = "unknown"
+    transport_mode: TransportMode = "unknown"
     observed_at: datetime | None = None
     received_at: datetime | None = None
+    last_heartbeat_at: datetime | None = None
     age_seconds: int | None = None
 
 
@@ -338,6 +388,189 @@ def _ensure_mission_row(s, scope: str, task, st_row, at: str):
     ).first()
 
 
+def _ensure_telemetry_meta_row(s, scope: str, user_id: str, at: str):
+    row = s.execute(
+        select(responder_telemetry_metadata).filter_by(disaster_id=scope, user_id=user_id)
+    ).first()
+    if row:
+        return row
+    s.execute(
+        responder_telemetry_metadata.insert().values(
+            disaster_id=scope,
+            user_id=user_id,
+            latest_location_source="unknown",
+            transport_mode="unknown",
+            last_heartbeat_at=None,
+            latest_sharing_seq=0,
+            latest_client_seq=None,
+            updated_at=at,
+        )
+    )
+    return s.execute(
+        select(responder_telemetry_metadata).filter_by(disaster_id=scope, user_id=user_id)
+    ).first()
+
+
+def _upsert_mission_extension_tx(
+    s,
+    scope: str,
+    aid: str,
+    *,
+    extended_status: str,
+    at: str,
+    actor_id: str | None = None,
+    previous_active_status: str | None = None,
+    reason: str | None = None,
+) -> None:
+    ext = s.execute(
+        select(mission_lifecycle_extensions).filter_by(disaster_id=scope, assignment_id=aid)
+    ).first()
+    if ext:
+        s.execute(
+            update(mission_lifecycle_extensions)
+            .filter_by(disaster_id=scope, assignment_id=aid)
+            .values(
+                extended_status=extended_status,
+                previous_active_status=previous_active_status,
+                reason=reason if reason is not None else ext.reason,
+                updated_by=actor_id,
+                version=ext.version + 1,
+                updated_at=at,
+            )
+        )
+    else:
+        s.execute(
+            mission_lifecycle_extensions.insert().values(
+                disaster_id=scope,
+                assignment_id=aid,
+                extended_status=extended_status,
+                previous_active_status=previous_active_status,
+                reason=reason,
+                updated_by=actor_id,
+                version=1,
+                updated_at=at,
+            )
+        )
+
+
+def guard_mission_work(s, scope: str, aid: str):
+    state = s.scalar(
+        select(mission_lifecycle_extensions.c.extended_status).filter_by(
+            disaster_id=scope, assignment_id=aid
+        )
+    )
+    if state in ("held", "declined", "aborted", "reassignment_required"):
+        raise Problem(409, "mission_inactive")
+
+
+def accept_on_pickup(s, scope, task, custody, actor, request_id, at, correlation):
+    """Legacy clients can take custody without a separate acknowledge call."""
+    aid = task.assignment_id
+    guard_mission_work(s, scope, aid)
+    ms = _ensure_mission_row(s, scope, task, custody, at)
+    if ms.mission_status not in ("assigned", "acknowledged", "en_route", "arrived"):
+        raise Problem(409, "invalid_transition")
+    if (
+        s.scalar(
+            select(responder_profiles.c.availability).filter_by(
+                disaster_id=scope, user_id=task.user_id
+            )
+        )
+        == "off_duty"
+    ):
+        raise Problem(409, "responder_off_duty")
+    status = "acknowledged" if ms.mission_status == "assigned" else ms.mission_status
+    _acquire_active_mission_lock_tx(s, scope, task.user_id, aid, status, at)
+    if ms.mission_status == "assigned":
+        s.execute(
+            update(assignment_mission_states)
+            .filter_by(disaster_id=scope, assignment_id=aid, version=ms.version)
+            .values(
+                mission_status=status, acknowledged_at=at, version=ms.version + 1, updated_at=at
+            )
+        )
+        s.execute(
+            assignment_mission_events.insert().values(
+                disaster_id=scope,
+                request_id=request_id,
+                assignment_id=aid,
+                actor_id=actor.user,
+                from_status="assigned",
+                to_status=status,
+                mission_version=ms.version + 1,
+                observed_at=at,
+                recorded_at=at,
+                note="Accepted at pickup",
+            )
+        )
+        trace(s, scope, "mission.accepted_at_pickup", aid, correlation, actor.user)
+
+
+def _acquire_active_mission_lock_tx(
+    s, scope: str, responder_id: str, aid: str, m_status: str, at: str
+) -> None:
+    existing = s.execute(
+        select(responder_active_missions).filter_by(disaster_id=scope, user_id=responder_id)
+    ).first()
+    if existing and existing.assignment_id != aid:
+        other_ms = s.execute(
+            select(assignment_mission_states.c.mission_status).filter_by(
+                disaster_id=scope, assignment_id=existing.assignment_id
+            )
+        ).scalar_one_or_none()
+        other_st = s.execute(
+            select(assignment_states.c.lifecycle_status).filter_by(
+                disaster_id=scope, assignment_id=existing.assignment_id
+            )
+        ).scalar_one_or_none()
+        if other_ms in ("acknowledged", "en_route", "arrived") and other_st not in (
+            "cancelled",
+            "failed",
+            "fully_delivered",
+            "returned",
+            "reconciliation_required",
+        ):
+            raise Problem(409, "responder_already_on_mission")
+        # Stale lock from completed/cancelled assignment is cleared before claiming new mission.
+        s.execute(
+            delete(responder_active_missions).where(
+                responder_active_missions.c.disaster_id == scope,
+                responder_active_missions.c.user_id == responder_id,
+                responder_active_missions.c.assignment_id == existing.assignment_id,
+            )
+        )
+        existing = None
+    if existing:
+        s.execute(
+            update(responder_active_missions)
+            .filter_by(disaster_id=scope, user_id=responder_id, assignment_id=aid)
+            .values(mission_status=m_status)
+        )
+        return
+    try:
+        with s.begin_nested():
+            s.execute(
+                responder_active_missions.insert().values(
+                    disaster_id=scope,
+                    user_id=responder_id,
+                    assignment_id=aid,
+                    mission_status=m_status,
+                    acquired_at=at,
+                )
+            )
+    except IntegrityError as exc:
+        raise Problem(409, "responder_already_on_mission") from exc
+
+
+def release_active_mission_lock_tx(s, scope: str, aid: str) -> None:
+    s.execute(
+        delete(responder_active_missions).where(
+            responder_active_missions.c.disaster_id == scope,
+            responder_active_missions.c.assignment_id == aid,
+        )
+    )
+
+
 def _ensure_profile_row(s, scope: str, user_id: str, at: str):
     row = s.execute(
         select(responder_profiles).filter_by(disaster_id=scope, user_id=user_id)
@@ -425,6 +658,9 @@ def _mission_view_tx(
     ).first()
     dest_geo: GeoPointView | None = None
     dest_node_id: UUID | None = None
+    routing_feasibility: Literal[
+        "polyline", "straight_endpoints", "coarse_zone_only", "staging_fallback", "not_routable"
+    ] = "not_routable"
     if rs and rs.to_node_id:
         dest_node_id = UUID(rs.to_node_id)
         node = s.execute(
@@ -439,6 +675,31 @@ def _mission_view_tx(
                 location_status="reported" if has_coords else "unavailable",
                 observed_at=_parse_iso(node.updated_at) if has_coords else None,
             )
+    if rs is None:
+        routing_feasibility = "staging_fallback" if iloc else "not_routable"
+    elif rs.status == "no_feasible_route":
+        routing_feasibility = "not_routable"
+    elif rs.current_route_id:
+        rrec = s.execute(
+            select(route_records.c.geometry_json, route_records.c.road_ids_json).filter_by(
+                disaster_id=scope, route_id=rs.current_route_id
+            )
+        ).first()
+        geom = json.loads(rrec.geometry_json) if rrec and rrec.geometry_json else []
+        rids = json.loads(rrec.road_ids_json) if rrec and rrec.road_ids_json else []
+        if not geom:
+            routing_feasibility = "coarse_zone_only"
+        elif len(geom) > len(rids) + 1:
+            routing_feasibility = "polyline"
+        else:
+            routing_feasibility = "straight_endpoints"
+
+    ext_row = s.execute(
+        select(mission_lifecycle_extensions).filter_by(disaster_id=scope, assignment_id=aid)
+    ).first()
+    ext_status = ext_row.extended_status if ext_row else m_status
+    if ext_row is None and detail.lifecycle_status in ("picked_up", "partially_delivered"):
+        ext_status = detail.lifecycle_status
 
     return MissionView(
         schema_version=1,
@@ -463,10 +724,25 @@ def _mission_view_tx(
         priority_score=intel.priority_score if intel else None,
         estimated_people=intel.people_estimate if intel else None,
         incident_location=incident_geo,
+        incident_location_basis="reported_centroid" if iloc else "unknown",
+        destination_basis="coordinator_selected_node" if dest_node_id else "unselected",
         destination_node_id=dest_node_id,
         destination_location=dest_geo,
         route_status=rs.status if rs else None,
         route_version=rs.route_version if rs else None,
+        route_requires_acknowledgement=bool(rs.requires_acknowledgement) if rs else False,
+        routing_feasibility=routing_feasibility,
+        extended_status=ext_status,
+        decline_reason=ext_row.reason
+        if ext_row and ext_row.extended_status == "declined"
+        else None,
+        reassignment_required=bool(
+            (
+                ext_row
+                and ext_row.extended_status in ("declined", "reassignment_required", "aborted")
+            )
+            or m_status == "reconciliation_required"
+        ),
         last_note=last_note,
         items=detail.items,
     )
@@ -580,6 +856,8 @@ def acknowledge_mission(
 
     def apply(s, sc, actor, req_id):
         task = _check_mission_access(s, sc, aid, actor)
+        if actor.role != "volunteer":
+            raise Problem(403, "forbidden")
         if item.expected_version is not None and task.version != item.expected_version:
             raise Problem(409, "stale_version")
         st_row = s.execute(
@@ -607,6 +885,13 @@ def acknowledge_mission(
         ) or ms.mission_status != "assigned":
             raise Problem(409, "invalid_transition")
 
+        prof = s.execute(
+            select(responder_profiles).filter_by(disaster_id=sc, user_id=task.user_id)
+        ).first()
+        if prof and prof.availability == "off_duty" and actor.role == "volunteer":
+            raise Problem(409, "responder_off_duty")
+        _acquire_active_mission_lock_tx(s, sc, task.user_id, aid, "acknowledged", at)
+
         obs = stamp(item.observed_at) if item.observed_at else at
         new_ver = ms.version + 1
         updated = s.execute(
@@ -622,6 +907,9 @@ def acknowledge_mission(
         )
         if updated.rowcount != 1:
             raise Problem(409, "stale_version")
+        _upsert_mission_extension_tx(
+            s, sc, aid, extended_status="acknowledged", at=at, actor_id=actor.user, reason=item.note
+        )
         s.execute(
             assignment_mission_events.insert().values(
                 disaster_id=sc,
@@ -652,6 +940,98 @@ def acknowledge_mission(
     )
 
 
+def decline_mission(
+    engine: Engine,
+    scope: str,
+    assignment_id: UUID,
+    identity: Identity,
+    item: MissionDeclineRequest,
+    correlation: UUID,
+) -> MissionView:
+    """Explicitly decline an un-picked-up mission without freeing inventory or silent drops."""
+    aid = str(assignment_id)
+
+    def apply(s, sc, actor, req_id):
+        task = _check_mission_access(s, sc, aid, actor)
+        if item.expected_version is not None and task.version != item.expected_version:
+            raise Problem(409, "stale_version")
+        st_row = s.execute(
+            select(assignment_states).filter_by(disaster_id=sc, assignment_id=aid)
+        ).first()
+        at = stamp(now())
+        ms = _ensure_mission_row(s, sc, task, st_row, at)
+        if (
+            item.expected_mission_version is not None
+            and ms.version != item.expected_mission_version
+        ):
+            raise Problem(409, "stale_version")
+        if ms.mission_status not in ("assigned", "acknowledged") or (
+            st_row
+            and st_row.lifecycle_status
+            in ("cancelled", "failed", "returned", "fully_delivered", "reconciliation_required")
+        ):
+            raise Problem(409, "invalid_transition")
+        cust = s.execute(
+            select(assignment_item_custody).filter_by(disaster_id=sc, assignment_id=aid)
+        ).all()
+        if any(c.picked_up_qty > 0 or c.in_transit_qty > 0 for c in cust):
+            raise Problem(409, "custody_in_transit")
+
+        obs = stamp(item.observed_at) if item.observed_at else at
+        new_ver = ms.version + 1
+        updated = s.execute(
+            update(assignment_mission_states)
+            .filter_by(disaster_id=sc, assignment_id=aid, version=ms.version)
+            .values(
+                mission_status="reconciliation_required",
+                last_note=item.reason,
+                version=new_ver,
+                updated_at=at,
+            )
+        )
+        if updated.rowcount != 1:
+            raise Problem(409, "stale_version")
+        release_active_mission_lock_tx(s, sc, aid)
+        _upsert_mission_extension_tx(
+            s,
+            sc,
+            aid,
+            extended_status="declined",
+            at=at,
+            actor_id=actor.user,
+            previous_active_status=ms.mission_status,
+            reason=item.reason,
+        )
+        s.execute(
+            assignment_mission_events.insert().values(
+                disaster_id=sc,
+                request_id=req_id,
+                assignment_id=aid,
+                actor_id=actor.user,
+                from_status=ms.mission_status,
+                to_status="reconciliation_required",
+                mission_version=new_ver,
+                observed_at=obs,
+                recorded_at=at,
+                note=f"declined: {item.reason}"[:512],
+            )
+        )
+        trace(s, sc, "mission.declined", aid, correlation, actor.user)
+        return _mission_view_tx(s, sc, task)
+
+    return _run_mission_command(
+        engine,
+        scope,
+        aid,
+        identity,
+        "mission.declined",
+        item.request_id,
+        item.model_dump(mode="json"),
+        correlation,
+        apply,
+    )
+
+
 def update_mission_status(
     engine: Engine,
     scope: str,
@@ -660,7 +1040,7 @@ def update_mission_status(
     item: MissionStatusRequest,
     correlation: UUID,
 ) -> MissionView:
-    """Advance responder mission lifecycle (acknowledged -> en_route -> arrived)."""
+    """Advance responder mission lifecycle with route safety gates, hold/resume, and abort recovery."""
     aid = str(assignment_id)
 
     def apply(s, sc, actor, req_id):
@@ -673,6 +1053,9 @@ def update_mission_status(
         at_dt = now()
         at = stamp(at_dt)
         ms = _ensure_mission_row(s, sc, task, st_row, at)
+        ext = s.execute(
+            select(mission_lifecycle_extensions).filter_by(disaster_id=sc, assignment_id=aid)
+        ).first()
         if (
             item.expected_mission_version is not None
             and ms.version != item.expected_mission_version
@@ -683,46 +1066,123 @@ def update_mission_status(
             "failed",
             "returned",
             "fully_delivered",
-            "held",
             "reconciliation_required",
         ):
             raise Problem(409, "invalid_transition")
-
-        expected_prior = "acknowledged" if item.status == "en_route" else "en_route"
-        if ms.mission_status != expected_prior:
+        if st_row and st_row.lifecycle_status == "held" and item.status in ("en_route", "arrived"):
             raise Problem(409, "invalid_transition")
-
-        if item.status == "en_route":
-            rs = s.execute(
-                select(assignment_route_states).filter_by(disaster_id=sc, assignment_id=aid)
-            ).first()
-            if rs is not None or (
-                st_row and st_row.lifecycle_status in ("picked_up", "in_transit")
-            ):
-                _verify_dispatch_route_gate(
-                    s,
-                    sc,
-                    aid,
-                    actor,
-                    _RouteGateOpts(
-                        require_verified_route=False, override_reason=item.override_reason
-                    ),
-                    correlation,
-                )
 
         obs = stamp(item.observed_at) if item.observed_at else at
         new_ver = ms.version + 1
-        vals: dict[str, object] = {
-            "mission_status": item.status,
-            "version": new_ver,
-            "updated_at": at,
-        }
-        if item.note is not None:
-            vals["last_note"] = item.note
-        if item.status == "en_route":
-            vals["en_route_at"] = at
+        target_ext = item.status
+        prev_ext = ext.extended_status if ext else ms.mission_status
+
+        if item.status == "held":
+            if ms.mission_status not in ("acknowledged", "en_route", "arrived") or (
+                ext and ext.extended_status == "held"
+            ):
+                raise Problem(409, "invalid_transition")
+            vals = {
+                "version": new_ver,
+                "updated_at": at,
+                **({"last_note": item.reason or item.note} if (item.reason or item.note) else {}),
+            }
+            event_to = ms.mission_status
+            _acquire_active_mission_lock_tx(s, sc, task.user_id, aid, "held", at)
+        elif item.status == "resumed":
+            if not ext or ext.extended_status != "held" or not ext.previous_active_status:
+                raise Problem(409, "invalid_transition")
+            resumed_to = ms.mission_status
+            if resumed_to in ("en_route", "arrived"):
+                rs = s.execute(
+                    select(assignment_route_states).filter_by(disaster_id=sc, assignment_id=aid)
+                ).first()
+                if rs is not None or (
+                    st_row and st_row.lifecycle_status in ("picked_up", "in_transit")
+                ):
+                    _verify_dispatch_route_gate(
+                        s,
+                        sc,
+                        aid,
+                        actor,
+                        _RouteGateOpts(
+                            require_verified_route=False, override_reason=item.override_reason
+                        ),
+                        correlation,
+                    )
+            _acquire_active_mission_lock_tx(s, sc, task.user_id, aid, resumed_to, at)
+            target_ext = ext.previous_active_status
+            event_to = resumed_to
+            prev_ext = None
+            vals = {
+                "mission_status": resumed_to,
+                "version": new_ver,
+                "updated_at": at,
+                **({"last_note": item.note or item.reason} if (item.note or item.reason) else {}),
+            }
+        elif item.status in ("aborted", "reassignment_required"):
+            if ms.mission_status not in ("assigned", "acknowledged", "en_route", "arrived"):
+                raise Problem(409, "invalid_transition")
+            cust = s.execute(
+                select(assignment_item_custody).filter_by(disaster_id=sc, assignment_id=aid)
+            ).all()
+            in_transit = any(c.in_transit_qty > 0 for c in cust)
+            event_to = "reconciliation_required"
+            release_active_mission_lock_tx(s, sc, aid)
+            if in_transit and st_row and st_row.lifecycle_status != "reconciliation_required":
+                s.execute(
+                    update(assignment_states)
+                    .filter_by(disaster_id=sc, assignment_id=aid)
+                    .values(
+                        lifecycle_status="reconciliation_required",
+                        reconciliation_reason=(item.reason or item.note or item.status)[:512],
+                        version=st_row.version + 1,
+                        updated_at=at,
+                    )
+                )
+            vals = {
+                "mission_status": "reconciliation_required",
+                "version": new_ver,
+                "updated_at": at,
+                "last_note": (item.reason or item.note or item.status)[:512],
+            }
         else:
-            vals["arrived_at"] = at
+            if ext and ext.extended_status == "held":
+                raise Problem(409, "invalid_transition")
+            expected_prior = "acknowledged" if item.status == "en_route" else "en_route"
+            if ms.mission_status != expected_prior:
+                raise Problem(409, "invalid_transition")
+            if item.status == "en_route":
+                rs = s.execute(
+                    select(assignment_route_states).filter_by(disaster_id=sc, assignment_id=aid)
+                ).first()
+                if rs is not None or (
+                    st_row and st_row.lifecycle_status in ("picked_up", "in_transit")
+                ):
+                    _verify_dispatch_route_gate(
+                        s,
+                        sc,
+                        aid,
+                        actor,
+                        _RouteGateOpts(
+                            require_verified_route=False, override_reason=item.override_reason
+                        ),
+                        correlation,
+                    )
+            _acquire_active_mission_lock_tx(s, sc, task.user_id, aid, item.status, at)
+            event_to = item.status
+            vals = {
+                "mission_status": item.status,
+                "version": new_ver,
+                "updated_at": at,
+            }
+            if item.note is not None:
+                vals["last_note"] = item.note
+            if item.status == "en_route":
+                vals["en_route_at"] = at
+            else:
+                vals["arrived_at"] = at
+
         updated = s.execute(
             update(assignment_mission_states)
             .filter_by(disaster_id=sc, assignment_id=aid, version=ms.version)
@@ -730,6 +1190,16 @@ def update_mission_status(
         )
         if updated.rowcount != 1:
             raise Problem(409, "stale_version")
+        _upsert_mission_extension_tx(
+            s,
+            sc,
+            aid,
+            extended_status=target_ext,
+            at=at,
+            actor_id=actor.user,
+            previous_active_status=prev_ext if item.status == "held" else None,
+            reason=item.reason or item.note,
+        )
         s.execute(
             assignment_mission_events.insert().values(
                 disaster_id=sc,
@@ -737,11 +1207,11 @@ def update_mission_status(
                 assignment_id=aid,
                 actor_id=actor.user,
                 from_status=ms.mission_status,
-                to_status=item.status,
+                to_status=event_to,
                 mission_version=new_ver,
                 observed_at=obs,
                 recorded_at=at,
-                note=item.note,
+                note=item.note or item.reason,
             )
         )
         trace(s, sc, f"mission.{item.status}", aid, correlation, actor.user)
@@ -760,12 +1230,14 @@ def update_mission_status(
     )
 
 
-def _profile_view(scope: str, row) -> ResponderProfileView:
+def _profile_view(scope: str, row, meta=None) -> ResponderProfileView:
     return ResponderProfileView(
         schema_version=1,
         disaster_id=UUID(scope),
         user_id=UUID(row.user_id),
-        availability=row.availability,
+        availability=row.availability
+        if (meta and meta.availability_declared_at) or row.availability != "available"
+        else "unknown",
         availability_updated_at=datetime.fromisoformat(row.availability_updated_at),
         sharing_status=row.sharing_status,
         sharing_seq=row.sharing_seq,
@@ -778,6 +1250,11 @@ def _profile_view(scope: str, row) -> ResponderProfileView:
         latest_accuracy_m=row.latest_accuracy_m,
         latest_observed_at=_parse_iso(row.latest_observed_at),
         latest_received_at=_parse_iso(row.latest_received_at),
+        location_source=meta.latest_location_source if meta else "unknown",
+        transport_mode=meta.transport_mode if meta else "unknown",
+        last_heartbeat_at=_parse_iso(meta.last_heartbeat_at) if meta else None,
+        latest_sharing_seq=meta.latest_sharing_seq if meta else 0,
+        latest_client_seq=meta.latest_client_seq if meta else None,
         version=row.version,
         updated_at=datetime.fromisoformat(row.updated_at),
     )
@@ -789,7 +1266,10 @@ def get_my_profile(engine: Engine, scope: str, identity: Identity) -> ResponderP
         actor = authorize(s, scope, identity, "volunteer", "coordinator")
         at = stamp(now())
         row = _ensure_profile_row(s, scope, actor.user, at)
-        return _profile_view(scope, row)
+        meta = s.execute(
+            select(responder_telemetry_metadata).filter_by(disaster_id=scope, user_id=actor.user)
+        ).first()
+        return _profile_view(scope, row, meta)
 
 
 def _run_profile_command(
@@ -856,17 +1336,87 @@ def set_my_availability(
         )
         if updated.rowcount != 1:
             raise Problem(409, "stale_version")
+        _ensure_telemetry_meta_row(s, sc, actor.user, at)
+        m_vals: dict[str, object] = {"last_heartbeat_at": at, "updated_at": at}
+        if item.transport_mode is not None:
+            m_vals["transport_mode"] = item.transport_mode
+        if item.availability is not None:
+            m_vals["availability_declared_at"] = at
+        s.execute(
+            update(responder_telemetry_metadata)
+            .filter_by(disaster_id=sc, user_id=actor.user)
+            .values(**m_vals)
+        )
         trace(s, sc, "responder.availability", actor.user, correlation, actor.user)
         refreshed = s.execute(
             select(responder_profiles).filter_by(disaster_id=sc, user_id=actor.user)
         ).first()
-        return _profile_view(sc, refreshed)
+        meta_ref = s.execute(
+            select(responder_telemetry_metadata).filter_by(disaster_id=sc, user_id=actor.user)
+        ).first()
+        return _profile_view(sc, refreshed, meta_ref)
 
     return _run_profile_command(
         engine,
         scope,
         identity,
         "responder.availability",
+        item.request_id,
+        item.model_dump(mode="json"),
+        correlation,
+        apply,
+    )
+
+
+def record_heartbeat(
+    engine: Engine,
+    scope: str,
+    identity: Identity,
+    item: ResponderHeartbeatRequest,
+    correlation: UUID,
+) -> ResponderProfileView:
+    def apply(s, sc, actor):
+        at_dt = now()
+        at = stamp(at_dt)
+        if item.observed_at and item.observed_at > at_dt + MAX_FUTURE_SKEW:
+            raise Problem(422, "future_timestamp")
+        row = _ensure_profile_row(s, sc, actor.user, at)
+        _ensure_telemetry_meta_row(s, sc, actor.user, at)
+        if item.availability is not None:
+            s.execute(
+                update(responder_profiles)
+                .filter_by(disaster_id=sc, user_id=actor.user, version=row.version)
+                .values(
+                    availability=item.availability,
+                    availability_updated_at=at,
+                    version=row.version + 1,
+                    updated_at=at,
+                )
+            )
+        m_vals: dict[str, object] = {"last_heartbeat_at": at, "updated_at": at}
+        if item.transport_mode is not None:
+            m_vals["transport_mode"] = item.transport_mode
+        if item.availability is not None:
+            m_vals["availability_declared_at"] = at
+        s.execute(
+            update(responder_telemetry_metadata)
+            .filter_by(disaster_id=sc, user_id=actor.user)
+            .values(**m_vals)
+        )
+        trace(s, sc, "responder.heartbeat", actor.user, correlation, actor.user)
+        refreshed = s.execute(
+            select(responder_profiles).filter_by(disaster_id=sc, user_id=actor.user)
+        ).first()
+        meta_ref = s.execute(
+            select(responder_telemetry_metadata).filter_by(disaster_id=sc, user_id=actor.user)
+        ).first()
+        return _profile_view(sc, refreshed, meta_ref)
+
+    return _run_profile_command(
+        engine,
+        scope,
+        identity,
+        "responder.heartbeat",
         item.request_id,
         item.model_dump(mode="json"),
         correlation,
@@ -902,11 +1452,23 @@ def start_location_sharing(
         )
         if updated.rowcount != 1:
             raise Problem(409, "stale_version")
+        _ensure_telemetry_meta_row(s, sc, actor.user, at)
+        m_vals: dict[str, object] = {"last_heartbeat_at": at, "updated_at": at}
+        if item.transport_mode is not None:
+            m_vals["transport_mode"] = item.transport_mode
+        s.execute(
+            update(responder_telemetry_metadata)
+            .filter_by(disaster_id=sc, user_id=actor.user)
+            .values(**m_vals)
+        )
         trace(s, sc, "responder.sharing_started", actor.user, correlation, actor.user)
         refreshed = s.execute(
             select(responder_profiles).filter_by(disaster_id=sc, user_id=actor.user)
         ).first()
-        return _profile_view(sc, refreshed)
+        meta_ref = s.execute(
+            select(responder_telemetry_metadata).filter_by(disaster_id=sc, user_id=actor.user)
+        ).first()
+        return _profile_view(sc, refreshed, meta_ref)
 
     return _run_profile_command(
         engine,
@@ -959,11 +1521,20 @@ def stop_location_sharing(
         )
         if updated.rowcount != 1:
             raise Problem(409, "stale_version")
+        _ensure_telemetry_meta_row(s, sc, actor.user, at)
+        s.execute(
+            update(responder_telemetry_metadata)
+            .filter_by(disaster_id=sc, user_id=actor.user)
+            .values(last_heartbeat_at=at, updated_at=at)
+        )
         trace(s, sc, "responder.sharing_stopped", actor.user, correlation, actor.user)
         refreshed = s.execute(
             select(responder_profiles).filter_by(disaster_id=sc, user_id=actor.user)
         ).first()
-        return _profile_view(sc, refreshed)
+        meta_ref = s.execute(
+            select(responder_telemetry_metadata).filter_by(disaster_id=sc, user_id=actor.user)
+        ).first()
+        return _profile_view(sc, refreshed, meta_ref)
 
     return _run_profile_command(
         engine,
@@ -1037,6 +1608,14 @@ def ingest_telemetry(
                 "accuracy_m": item.accuracy_m,
                 "observed_at": obs_iso,
                 "sharing_active": item.sharing_active,
+                **(
+                    {"location_source": item.location_source}
+                    if item.location_source != "unknown"
+                    else {}
+                ),
+                **({"transport_mode": item.transport_mode} if item.transport_mode else {}),
+                **({"sharing_seq": item.sharing_seq} if item.sharing_seq is not None else {}),
+                **({"client_seq": item.client_seq} if item.client_seq is not None else {}),
             }
         )
 
@@ -1055,6 +1634,7 @@ def ingest_telemetry(
         if not profile or profile.sharing_status == "unavailable":
             raise Problem(409, "sharing_inactive")
 
+        meta = _ensure_telemetry_meta_row(s, scope, actor.user, at)
         obs_dt = item.observed_at.astimezone(UTC)
         stopped_dt = _parse_iso(profile.sharing_stopped_at)
         latest_obs_dt = _parse_iso(profile.latest_observed_at)
@@ -1065,6 +1645,7 @@ def ingest_telemetry(
             "accepted", "duplicate", "ignored_stale", "rejected_sharing_stopped"
         ] = "accepted"
 
+        new_session_override = profile.sharing_seq > (meta.latest_sharing_seq or 0)
         if profile.sharing_status == "stopped" or (stopped_dt is not None and obs_dt <= stopped_dt):
             accepted = False
             reason = "sharing_stopped"
@@ -1073,10 +1654,28 @@ def ingest_telemetry(
             accepted = False
             reason = "client_sharing_inactive"
             result_status = "rejected_sharing_stopped"
-        elif latest_obs_dt is not None and obs_dt <= latest_obs_dt:
+        elif (
+            (item.sharing_seq is not None and item.sharing_seq != profile.sharing_seq)
+            or (item.client_seq is not None and item.sharing_seq is None)
+            or (meta.latest_client_seq is not None and item.client_seq is None)
+        ):
             accepted = False
-            reason = "stale_out_of_order"
+            reason = "stale_sharing_session"
             result_status = "ignored_stale"
+        elif not new_session_override:
+            if (
+                item.client_seq is not None
+                and meta.latest_client_seq is not None
+                and profile.sharing_seq == meta.latest_sharing_seq
+            ):
+                if item.client_seq <= meta.latest_client_seq:
+                    accepted = False
+                    reason = "stale_sequence"
+                    result_status = "ignored_stale"
+            elif latest_obs_dt is not None and obs_dt <= latest_obs_dt:
+                accepted = False
+                reason = "stale_out_of_order"
+                result_status = "ignored_stale"
 
         s.execute(
             responder_telemetry_events.insert().values(
@@ -1134,6 +1733,26 @@ def ingest_telemetry(
             profile = s.execute(
                 select(responder_profiles).filter_by(disaster_id=scope, user_id=actor.user)
             ).first()
+            meta_update: dict[str, object] = {
+                "latest_location_source": item.location_source,
+                "last_heartbeat_at": at,
+                "latest_sharing_seq": profile.sharing_seq,
+                "updated_at": at,
+            }
+            if item.client_seq is not None:
+                meta_update["latest_client_seq"] = item.client_seq
+            if item.transport_mode is not None:
+                meta_update["transport_mode"] = item.transport_mode
+            s.execute(
+                update(responder_telemetry_metadata)
+                .filter_by(disaster_id=scope, user_id=actor.user)
+                .values(**meta_update)
+            )
+            meta = s.execute(
+                select(responder_telemetry_metadata).filter_by(
+                    disaster_id=scope, user_id=actor.user
+                )
+            ).first()
 
         pos_status, _ = classify_position_status(profile, cutoff=cur_dt)
         result = TelemetryIngestResult(
@@ -1147,6 +1766,7 @@ def ingest_telemetry(
             rejection_reason=reason,
             sharing_status=profile.sharing_status,
             position_status=pos_status,
+            location_source=meta.latest_location_source if accepted else item.location_source,
             observed_at=item.observed_at,
             received_at=cur_dt,
         )
@@ -1199,18 +1819,22 @@ def responder_positions_tx(
         p.user_id: p
         for p in s.execute(select(responder_profiles).filter_by(disaster_id=scope)).all()
     }
-    active_assignments: dict[str, str] = {}
-    for a in s.execute(
-        select(assignments.c.user_id, assignments.c.assignment_id)
-        .filter_by(disaster_id=scope)
-        .where(assignments.c.status.in_(("planned", "dispatched")))
-        .order_by(assignments.c.updated_at.desc())
-    ).all():
-        active_assignments.setdefault(a.user_id, a.assignment_id)
+    meta_by_user = {
+        m.user_id: m
+        for m in s.execute(select(responder_telemetry_metadata).filter_by(disaster_id=scope)).all()
+    }
+    active_assignments = dict(
+        s.execute(
+            select(
+                responder_active_missions.c.user_id, responder_active_missions.c.assignment_id
+            ).filter_by(disaster_id=scope)
+        ).all()
+    )
 
     positions: list[ResponderPositionView] = []
     for vol in volunteers:
         prof = profiles.get(vol.user_id)
+        meta = meta_by_user.get(vol.user_id)
         pos_status, age = classify_position_status(prof, cutoff=cutoff)
         sharing_status: SharingStatus = prof.sharing_status if prof else "unavailable"
         if not include_stopped and sharing_status == "stopped":
@@ -1220,26 +1844,32 @@ def responder_positions_tx(
             and prof.latest_latitude is not None
             and prof.latest_longitude is not None
         )
-        aid = (
-            UUID(prof.latest_assignment_id)
-            if prof and prof.latest_assignment_id
-            else UUID(active_assignments[vol.user_id])
-            if vol.user_id in active_assignments
-            else None
-        )
+        if (
+            show_coords
+            and sharing_status == "active"
+            and (not meta or meta.latest_sharing_seq != prof.sharing_seq)
+        ):
+            pos_status = "last_known"
+        aid = UUID(active_assignments[vol.user_id]) if vol.user_id in active_assignments else None
         positions.append(
             ResponderPositionView(
                 user_id=UUID(vol.user_id),
                 username=vol.username or vol.user_id[:8],
-                availability=prof.availability if prof else "available",
+                availability=prof.availability
+                if prof
+                and ((meta and meta.availability_declared_at) or prof.availability != "available")
+                else "unknown",
                 sharing_status=sharing_status,
                 position_status=pos_status,
                 assignment_id=aid,
                 latitude=prof.latest_latitude if show_coords else None,
                 longitude=prof.latest_longitude if show_coords else None,
                 accuracy_m=prof.latest_accuracy_m if show_coords else None,
+                location_source=meta.latest_location_source if meta and show_coords else "unknown",
+                transport_mode=meta.transport_mode if meta else "unknown",
                 observed_at=_parse_iso(prof.latest_observed_at) if show_coords else None,
                 received_at=_parse_iso(prof.latest_received_at) if show_coords else None,
+                last_heartbeat_at=_parse_iso(meta.last_heartbeat_at) if meta else None,
                 age_seconds=age,
             )
         )

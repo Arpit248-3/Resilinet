@@ -16,8 +16,13 @@ from backend.persistence.v1 import incidents
 from backend.persistence.v2 import assignments, inventory, plans, resources
 from backend.persistence.v3 import changes, commands
 from backend.persistence.v5 import allocation_plan_states, zone_assessments
-from backend.persistence.v6 import allocation_plan_contexts
+from backend.persistence.v6 import (
+    allocation_plan_contexts,
+    assignment_item_custody,
+    assignment_states,
+)
 from backend.persistence.v9 import assignment_mission_states
+from backend.persistence.v10 import mission_lifecycle_extensions, responder_active_missions
 from backend.requests import Changed
 from backend.security import authorize, digest, member
 from backend.service import trace
@@ -132,11 +137,39 @@ def reassign(s, scope, actor, entity, item):
         select(assignment_mission_states).filter_by(disaster_id=scope, assignment_id=entity)
     ).first()
     if ms:
+        ext_row = s.execute(
+            select(mission_lifecycle_extensions).filter_by(disaster_id=scope, assignment_id=entity)
+        ).first()
+        in_transit = any(
+            c.in_transit_qty > 0
+            for c in s.execute(
+                select(assignment_item_custody).filter_by(disaster_id=scope, assignment_id=entity)
+            ).all()
+        )
+        can_reset_reconcile = (
+            ms.mission_status == "reconciliation_required"
+            and not in_transit
+            and ext_row is not None
+            and ext_row.extended_status in ("declined", "reassignment_required")
+        )
         reset_status = (
             "assigned"
             if ms.mission_status in ("assigned", "acknowledged", "en_route", "arrived")
+            or can_reset_reconcile
             else ms.mission_status
         )
+        if in_transit:
+            reset_status = "reconciliation_required"
+            s.execute(
+                update(assignment_states)
+                .filter_by(disaster_id=scope, assignment_id=entity)
+                .values(
+                    lifecycle_status=reset_status,
+                    reconciliation_reason="Owner changed with stock in custody",
+                    version=assignment_states.c.version + 1,
+                    updated_at=at,
+                )
+            )
         s.execute(
             update(assignment_mission_states)
             .filter_by(disaster_id=scope, assignment_id=entity)
@@ -151,6 +184,25 @@ def reassign(s, scope, actor, entity, item):
                 updated_at=at,
             )
         )
+        s.execute(
+            responder_active_missions.delete().where(
+                responder_active_missions.c.disaster_id == scope,
+                responder_active_missions.c.assignment_id == entity,
+            )
+        )
+        if ext_row and reset_status in ("assigned", "reconciliation_required"):
+            s.execute(
+                update(mission_lifecycle_extensions)
+                .filter_by(disaster_id=scope, assignment_id=entity)
+                .values(
+                    extended_status=reset_status,
+                    previous_active_status=None,
+                    reason="reassigned",
+                    updated_by=actor.user,
+                    version=ext_row.version + 1,
+                    updated_at=at,
+                )
+            )
     return task.version + 1
 
 

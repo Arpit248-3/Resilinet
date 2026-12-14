@@ -47,12 +47,6 @@ from backend.schemas import V1, AwareDatetime, Confidence, Model
 from backend.security import authorize, reading
 from backend.service import trace
 
-MODE_SPEED_MPS: dict[TravelMode, float] = {
-    "walking": 1.4,
-    "motorcycle": 11.0,
-    "car": 13.9,
-    "truck": 9.7,
-}
 ALGORITHM_VERSION = "networkx-dijkstra-hazard-v1"
 
 
@@ -103,6 +97,13 @@ class AssignmentRouteView(V1):
     excluded_roads: list[RouteExcludeItem] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     uncertainty: dict[str, Any] = Field(default_factory=dict)
+    geometry_status: Literal["polyline", "straight_endpoints", "unavailable_no_coordinates"] = (
+        "unavailable_no_coordinates"
+    )
+    routing_feasibility: Literal[
+        "polyline", "straight_endpoints", "coarse_zone_only", "staging_fallback", "not_routable"
+    ] = "not_routable"
+    travel_time_note: str | None = None
     calculated_at: AwareDatetime | None = None
     server_as_of: AwareDatetime | None = None
     last_synced_at: AwareDatetime | None = None
@@ -698,8 +699,11 @@ def _validate_route_review(snapshot: RouteSnapshot, review) -> ValidatedRouteOut
             raise PermanentFailure("Invalid coordinates in route geometry")
         geom.append({"latitude": lat, "longitude": lon})
 
-    speed = MODE_SPEED_MPS[snapshot.transport_mode]
-    travel_time_s = int(math.ceil(dist / speed)) if dist > 0 else 0
+    # The current graph has distances but no measured segment times.
+    travel_time_s = None
+    if not geom:
+        uncertainty["geometry_status"] = "unavailable_no_coordinates"
+    warnings.append("No edge timing data available.")
 
     alt_dict = None
     if getattr(review, "alternative", None) and review.alternative.route.status == "found":
@@ -714,9 +718,7 @@ def _validate_route_review(snapshot: RouteSnapshot, review) -> ValidatedRouteOut
                 "road_ids": alt_edges,
                 "node_ids": [str(n) for n in review.alternative.node_ids],
                 "distance_m": alt_r.distance_m,
-                "travel_time_s": int(math.ceil(alt_r.distance_m / speed))
-                if alt_r.distance_m > 0
-                else 0,
+                "travel_time_s": None,
             }
 
     needs_review = bool(snapshot.stale_hazard_edges or snapshot.unknown_condition_edges)
@@ -790,6 +792,22 @@ def _expand_route_geometry_tx(
                 nd = nodes_map.get(nid)
                 if nd and nd.latitude is not None and nd.longitude is not None:
                     pts.append({"latitude": float(nd.latitude), "longitude": float(nd.longitude)})
+        if len(pts) < 2:
+            return []
+        for node_id, point in ((u, pts[0]), (v, pts[-1])):
+            from backend.hazards_ops import _haversine_m
+
+            node = nodes_map.get(node_id)
+            if (
+                not node
+                or node.latitude is None
+                or node.longitude is None
+                or _haversine_m(
+                    node.latitude, node.longitude, point["latitude"], point["longitude"]
+                )
+                > 15
+            ):
+                return []
         for pt in pts:
             if stitched:
                 prev = stitched[-1]
@@ -1184,6 +1202,7 @@ def _build_route_view(
         for h in hist_rows
     ]
     uncertainty = json.loads(rec.uncertainty_json) if rec else {}
+    uncertainty.update(destination_basis="coordinator_selected_node", incident_site_verified=False)
     freshness = _route_freshness(
         rs.last_calculated_at,
         rs.status,
@@ -1203,6 +1222,25 @@ def _build_route_view(
         "Cached route reflects server state at last_synced_at only; "
         "server cannot confirm hazard delivery to offline volunteers without acknowledgement."
     )
+    geom_list = json.loads(rec.geometry_json) if rec else []
+    rids_list = json.loads(rec.road_ids_json) if rec else []
+    if rs.status == "no_feasible_route" or not rec:
+        geom_status: Literal["polyline", "straight_endpoints", "unavailable_no_coordinates"] = (
+            "unavailable_no_coordinates"
+        )
+        route_feasibility: Literal[
+            "polyline", "straight_endpoints", "coarse_zone_only", "staging_fallback", "not_routable"
+        ] = "not_routable" if rs.status == "no_feasible_route" else "staging_fallback"
+    elif not geom_list:
+        geom_status = "unavailable_no_coordinates"
+        route_feasibility = "coarse_zone_only"
+    elif len(geom_list) > len(rids_list) + 1:
+        geom_status = "polyline"
+        route_feasibility = "polyline"
+    else:
+        geom_status = "straight_endpoints"
+        route_feasibility = "straight_endpoints"
+
     return AssignmentRouteView(
         schema_version=1,
         assignment_id=UUID(aid),
@@ -1220,10 +1258,17 @@ def _build_route_view(
         from_node_id=UUID(rs.from_node_id),
         to_node_id=UUID(rs.to_node_id),
         path_node_ids=[UUID(x) for x in json.loads(rec.path_node_ids_json)] if rec else [],
-        road_ids=[UUID(x) for x in json.loads(rec.road_ids_json)] if rec else [],
-        geometry=json.loads(rec.geometry_json) if rec else [],
+        road_ids=[UUID(x) for x in rids_list],
+        geometry=geom_list,
+        geometry_status=geom_status,
+        routing_feasibility=route_feasibility,
         distance_m=rec.distance_m if rec else None,
-        travel_time_s=rec.travel_time_s if rec else None,
+        travel_time_s=None,
+        travel_time_note=(
+            "No segment timing data. A nominal mode speed alone cannot establish travel time."
+            if rec
+            else None
+        ),
         alternative=json.loads(rec.alternative_json) if rec and rec.alternative_json else None,
         excluded_roads=[
             RouteExcludeItem(**e) for e in (json.loads(rec.excluded_roads_json) if rec else [])

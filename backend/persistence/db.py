@@ -4,14 +4,15 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from backend.config import Settings
-from backend.persistence import v1, v2, v3, v4, v5, v6, v7, v8, v9
+from backend.persistence import v1, v2, v3, v4, v5, v6, v7, v8, v9, v10
 
-HEAD = "0009"
+HEAD = "0010"
 TABLES = (
     v1.TABLES
     + v2.TABLES
@@ -22,6 +23,7 @@ TABLES = (
     + v7.TABLES
     + v8.TABLES
     + v9.TABLES
+    + v10.TABLES
 )
 
 
@@ -67,6 +69,16 @@ def database(settings: Settings, *, create: bool = False) -> Engine:
         conn.execute("PRAGMA synchronous=FULL")
 
     return engine
+
+
+def worker_heartbeat(engine: Engine, kind: str) -> None:
+    seen = stamp(now())
+    with write(engine) as session:
+        session.execute(
+            insert(v10.worker_heartbeats)
+            .values(kind=kind, seen_at=seen)
+            .on_conflict_do_update(index_elements=["kind"], set_={"seen_at": seen})
+        )
 
 
 def locked(exc: DBAPIError) -> bool:

@@ -124,6 +124,13 @@ CHECKS = {
     where disaster_id=:d and sharing_status='stopped' and sharing_stopped_at is null""",
     "telemetry_future_observed": """select event_id from responder_telemetry_events
     where disaster_id=:d and julianday(observed_at)-julianday(received_at)>(120.0/86400.0)""",
+    "concurrent_active_missions": """select owner_user_id from assignment_mission_states
+    where disaster_id=:d and owner_user_id is not null and mission_status in ('acknowledged','en_route','arrived')
+    group by owner_user_id having count(*)>1""",
+    "active_mission_lock_mismatch": """select r.assignment_id from responder_active_missions r
+    left join assignment_mission_states m using(disaster_id,assignment_id)
+    where r.disaster_id=:d and (m.assignment_id is null or m.owner_user_id<>r.user_id
+    or m.mission_status not in ('acknowledged','en_route','arrived'))""",
 }
 
 

@@ -413,6 +413,18 @@ def upsert_road_edge(
         for nid in (src_id, dst_id):
             if not s.scalar(select(road_nodes.c.node_id).filter_by(disaster_id=sc, node_id=nid)):
                 raise Problem(404, "not_found")
+        if item.polyline:
+            for node_id, point in ((src_id, item.polyline[0]), (dst_id, item.polyline[-1])):
+                node = s.execute(
+                    select(road_nodes).filter_by(disaster_id=sc, node_id=node_id)
+                ).one()
+                if (
+                    node.latitude is None
+                    or node.longitude is None
+                    or _haversine_m(node.latitude, node.longitude, point.latitude, point.longitude)
+                    > 15
+                ):
+                    raise Problem(422, "geometry_endpoint_mismatch")
         modes_json = json.dumps(sorted(set(item.allowed_modes)))
         existing = s.execute(select(road_edges).filter_by(disaster_id=sc, road_id=rid)).first()
         if existing:
@@ -544,6 +556,7 @@ def nearest_road_nodes(
     latitude: float,
     longitude: float,
     max_distance_m: float = 5000.0,
+    accuracy_m: float | None = None,
     limit: int = 5,
 ) -> dict:
     """Match GPS coordinates to nearest mapped road_nodes without fabricating missing edges."""
@@ -566,7 +579,7 @@ def nearest_road_nodes(
             dist = round(
                 _haversine_m(latitude, longitude, float(n.latitude), float(n.longitude)), 2
             )
-            if dist <= max_distance_m:
+            if dist + (accuracy_m or 0) <= max_distance_m:
                 matches.append(
                     {
                         "node_id": n.node_id,
@@ -586,7 +599,9 @@ def nearest_road_nodes(
                 "latitude": latitude,
                 "longitude": longitude,
                 "max_distance_m": max_distance_m,
+                "accuracy_m": accuracy_m,
             },
+            "status": "candidates" if matches else "location_not_routable",
             "matches": matches[:limit],
             "matched": bool(matches[:limit]),
         }

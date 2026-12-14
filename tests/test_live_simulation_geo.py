@@ -365,6 +365,23 @@ def test_road_edge_polyline_stitching_snapping_and_connected_dashboard_workflow(
             ).status_code
             == 200
         )
+    bad_edge = c.put(
+        f"{BASE}/roads/edges/{e_a}",
+        json={
+            "schema_version": 1,
+            "request_id": uid(),
+            "expected_version": 0,
+            "source_node_id": n_depot,
+            "destination_node_id": n_mid,
+            "distance_m": 1500,
+            "polyline": [
+                {"latitude": 77.560, "longitude": 12.910},
+                {"latitude": 77.572, "longitude": 12.918},
+            ],
+        },
+        headers=h_coord,
+    )
+    assert bad_edge.status_code == 422
     # e_a has NO polyline -> honest straight_endpoints.
     assert (
         c.put(
@@ -381,6 +398,18 @@ def test_road_edge_polyline_stitching_snapping_and_connected_dashboard_workflow(
         ).status_code
         == 200
     )
+    uncertain = c.get(
+        f"{BASE}/roads/nearest",
+        params={
+            "latitude": 12.91,
+            "longitude": 77.56,
+            "max_distance_m": 50,
+            "accuracy_m": 100,
+        },
+        headers=h_coord,
+    )
+    assert uncertain.json()["matches"] == []
+    assert uncertain.json()["status"] == "location_not_routable"
     # e_b stored n_mid -> n_site with 3-vertex road polyline.
     poly_b = [
         {"latitude": 12.9180, "longitude": 77.5720},

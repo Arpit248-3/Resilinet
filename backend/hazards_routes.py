@@ -142,6 +142,7 @@ def nearest_roads(
     identity: Required,
     request: Request,
     max_distance_m: Annotated[float, Query(ge=0.0, le=500000.0)] = 5000.0,
+    accuracy_m: Annotated[float | None, Query(ge=0, le=1000000)] = None,
     limit: Annotated[int, Query(ge=1, le=20)] = 5,
 ) -> dict[str, Any]:
     return hazards_ops.nearest_road_nodes(
@@ -151,6 +152,7 @@ def nearest_roads(
         latitude=latitude,
         longitude=longitude,
         max_distance_m=max_distance_m,
+        accuracy_m=accuracy_m,
         limit=limit,
     )
 

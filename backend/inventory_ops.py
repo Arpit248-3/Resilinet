@@ -47,6 +47,7 @@ from backend.persistence.v7 import (
     route_records,
 )
 from backend.persistence.v9 import assignment_mission_states
+from backend.persistence.v10 import mission_lifecycle_extensions, responder_active_missions
 from backend.requests import Command, Version
 from backend.schemas import V1, ClientTime, Model
 from backend.security import authorize, member, reading
@@ -2436,6 +2437,47 @@ def _update_assignment_lifecycle(
             .filter_by(disaster_id=scope, assignment_id=aid)
             .values(**ms_vals)
         )
+        s.execute(
+            responder_active_missions.delete().where(
+                responder_active_missions.c.disaster_id == scope,
+                responder_active_missions.c.assignment_id == aid,
+            )
+        )
+    if lifecycle in (
+        "picked_up",
+        "partially_delivered",
+        "fully_delivered",
+        "cancelled",
+        "failed",
+        "returned",
+        "reconciliation_required",
+    ):
+        ext_target = "completed" if lifecycle == "fully_delivered" else lifecycle
+        ext_row = s.execute(
+            select(mission_lifecycle_extensions).filter_by(disaster_id=scope, assignment_id=aid)
+        ).first()
+        if ext_row:
+            s.execute(
+                update(mission_lifecycle_extensions)
+                .filter_by(disaster_id=scope, assignment_id=aid)
+                .values(
+                    extended_status=ext_target,
+                    reason=reason[:512] if reason is not None else ext_row.reason,
+                    version=ext_row.version + 1,
+                    updated_at=at,
+                )
+            )
+        else:
+            s.execute(
+                mission_lifecycle_extensions.insert().values(
+                    disaster_id=scope,
+                    assignment_id=aid,
+                    extended_status=ext_target,
+                    reason=reason[:512] if reason is not None else None,
+                    version=1,
+                    updated_at=at,
+                )
+            )
 
 
 def pickup_assignment(
@@ -2448,6 +2490,9 @@ def pickup_assignment(
         if st_row.lifecycle_status not in ("reserved", "picked_up"):
             raise Problem(409, "invalid_transition")
         at = stamp(now())
+        from backend.responders import accept_on_pickup
+
+        accept_on_pickup(s, sc, task, st_row, actor, req_id, at, correlation)
         targets = _match_action_items(cust_rows, item.items, default_field="reserved_qty")
         origin: Literal["coordinator", "volunteer"] = (
             "volunteer" if actor.role == "volunteer" else "coordinator"
@@ -2656,6 +2701,9 @@ def dispatch_assignment(
             c.in_transit_qty > 0 for c in cust_rows
         ):
             raise Problem(409, "invalid_transition")
+        from backend.responders import guard_mission_work
+
+        guard_mission_work(s, sc, aid)
         _verify_dispatch_route_gate(s, sc, aid, actor, item, correlation)
         at = stamp(now())
         _update_assignment_lifecycle(s, sc, aid, task.version, "dispatched", "in_transit", at)

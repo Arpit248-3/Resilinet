@@ -11,11 +11,13 @@ from backend.responders import (
     LocationSharingStartRequest,
     LocationSharingStopRequest,
     MissionAckRequest,
+    MissionDeclineRequest,
     MissionListResponse,
     MissionStatus,
     MissionStatusRequest,
     MissionView,
     ResponderAvailabilityRequest,
+    ResponderHeartbeatRequest,
     ResponderPositionsResponse,
     ResponderProfileView,
     TelemetryIngestResult,
@@ -78,6 +80,25 @@ def acknowledge_assignment(
     )
 
 
+@router.post("/assignments/{assignment_id}/decline")
+@router.post(BASE + "/assignments/{assignment_id}/decline")
+def decline_assignment(
+    disaster_id: UUID,
+    assignment_id: UUID,
+    item: MissionDeclineRequest,
+    identity: Required,
+    request: Request,
+) -> MissionView:
+    return responders.decline_mission(
+        request.app.state.engine,
+        str(disaster_id),
+        assignment_id,
+        identity,
+        item,
+        request.state.correlation_id,
+    )
+
+
 @router.post("/assignments/{assignment_id}/mission-status")
 @router.post(BASE + "/assignments/{assignment_id}/mission-status")
 def update_mission_status(
@@ -116,6 +137,23 @@ def set_my_availability(
     request: Request,
 ) -> ResponderProfileView:
     return responders.set_my_availability(
+        request.app.state.engine,
+        str(disaster_id),
+        identity,
+        item,
+        request.state.correlation_id,
+    )
+
+
+@router.post("/responders/me/heartbeat")
+@router.post(BASE + "/responders/me/heartbeat")
+def record_heartbeat(
+    disaster_id: UUID,
+    item: ResponderHeartbeatRequest,
+    identity: Required,
+    request: Request,
+) -> ResponderProfileView:
+    return responders.record_heartbeat(
         request.app.state.engine,
         str(disaster_id),
         identity,
