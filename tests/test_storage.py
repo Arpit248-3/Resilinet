@@ -220,6 +220,26 @@ def test_query_plans(engine):
             "stock_ledger WHERE disaster_id=? AND stock_id=? ORDER BY recorded_at",
             "ix_stock_ledger_stock",
         ),
+        (
+            "road_edges WHERE disaster_id=? AND source_node_id=? AND destination_node_id=?",
+            "ix_road_edges_nodes",
+        ),
+        (
+            "authoritative_hazards WHERE disaster_id=? AND road_id=? AND operational_state=?",
+            "ix_auth_hazards_road",
+        ),
+        (
+            "hazard_reports WHERE disaster_id=? AND target_hazard_id=? ORDER BY received_at",
+            "ix_hazard_reports_target",
+        ),
+        (
+            "assignment_route_states WHERE disaster_id=? AND status=?",
+            "ix_route_states_status",
+        ),
+        (
+            "route_records WHERE disaster_id=? AND assignment_id=? ORDER BY calculated_at",
+            "ix_route_records_assign",
+        ),
     ]
     with engine.connect() as conn:
         for fragment, index in checks:

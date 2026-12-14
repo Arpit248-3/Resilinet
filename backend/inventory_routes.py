@@ -11,6 +11,7 @@ from backend.inventory_ops import (
     CancelAssignmentRequest,
     CreateStockRequest,
     CustodyActionRequest,
+    DispatchRequest,
     ExecutePlanRequest,
     ExecutionResult,
     ReconcileAssignmentRequest,
@@ -21,7 +22,7 @@ from backend.inventory_ops import (
     StockTransferResult,
     TransferStockRequest,
 )
-from backend.requests import Changed, Command
+from backend.requests import Changed
 from backend.router import errors
 from backend.security import Required
 
@@ -179,7 +180,7 @@ def pickup_assignment(
 def dispatch_assignment(
     disaster_id: UUID,
     assignment_id: UUID,
-    item: Command,
+    item: DispatchRequest,
     identity: Required,
     request: Request,
 ) -> AssignmentDetailView:

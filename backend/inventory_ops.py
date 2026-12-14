@@ -37,6 +37,14 @@ from backend.persistence.v6 import (
     stock_ledger,
     stock_lots,
 )
+from backend.persistence.v7 import (
+    assignment_route_states,
+    authoritative_hazards,
+    road_edges,
+    road_graphs,
+    road_nodes,
+    route_records,
+)
 from backend.requests import Command, Version
 from backend.schemas import V1, ClientTime, Model
 from backend.security import authorize, member, reading
@@ -231,6 +239,11 @@ class CustodyActionItem(Model):
 class CustodyActionRequest(Command):
     items: tuple[CustodyActionItem, ...] | None = Field(default=None, min_length=1, max_length=50)
     reason: str | None = Field(default=None, min_length=3, max_length=500)
+
+
+class DispatchRequest(Command):
+    override_reason: str | None = Field(default=None, min_length=5, max_length=500)
+    require_verified_route: StrictBool = False
 
 
 class CancelAssignmentRequest(Command):
@@ -2537,8 +2550,69 @@ def pickup_assignment(
     )
 
 
+def _verify_dispatch_route_gate(
+    s, sc: str, aid: str, actor, item: DispatchRequest, correlation: UUID
+) -> None:
+    """Enforce verified applicable route before dispatch whenever routing or hazards exist."""
+    graph = s.execute(select(road_graphs).filter_by(disaster_id=sc, graph_id=sc)).first()
+    rs = s.execute(
+        select(assignment_route_states).filter_by(disaster_id=sc, assignment_id=aid)
+    ).first()
+    if graph is None and rs is None and not item.require_verified_route:
+        return
+    if rs is None or rs.current_route_id is None or rs.status != "feasible":
+        raise Problem(409, "route_stale" if rs and rs.status == "stale" else "route_not_feasible")
+    if (
+        graph is None
+        or rs.graph_version != graph.graph_version
+        or rs.hazard_version != graph.hazard_version
+    ):
+        raise Problem(409, "route_stale")
+    rec = s.execute(
+        select(route_records).filter_by(disaster_id=sc, route_id=rs.current_route_id)
+    ).first()
+    if (
+        not rec
+        or rec.status != "feasible"
+        or rec.from_node_id != rs.from_node_id
+        or rec.to_node_id != rs.to_node_id
+    ):
+        raise Problem(409, "route_stale")
+
+    used_roads = set(json.loads(rec.road_ids_json))
+    node_zone = {
+        n.node_id: n.zone_id
+        for n in s.execute(
+            select(road_nodes.c.node_id, road_nodes.c.zone_id).filter_by(disaster_id=sc)
+        ).all()
+    }
+    edge_zones = set()
+    for e in s.execute(select(road_edges).filter_by(disaster_id=sc)).all():
+        if e.road_id in used_roads:
+            for nid in (e.source_node_id, e.destination_node_id):
+                if node_zone.get(nid):
+                    edge_zones.add(node_zone[nid])
+    for h in s.execute(select(authoritative_hazards).filter_by(disaster_id=sc)).all():
+        touches = (bool(h.road_id) and h.road_id in used_roads) or (
+            h.road_id is None and bool(h.zone_id) and h.zone_id in edge_zones
+        )
+        if not touches:
+            continue
+        bmodes = set(json.loads(h.blocked_modes_json))
+        mode_hit = ("all" in bmodes) or (rs.transport_mode in bmodes) or (not bmodes)
+        if h.operational_state == "confirmed_blocked" or (
+            h.operational_state in ("confirmed_restricted", "temporarily_restricted") and mode_hit
+        ):
+            raise Problem(409, "route_blocked_by_hazard")
+
+    if rs.requires_manual_review:
+        if actor.role != "coordinator" or not item.override_reason:
+            raise Problem(409, "route_manual_review_required")
+        trace(s, sc, "assignment.dispatch_override", aid, correlation, actor.user)
+
+
 def dispatch_assignment(
-    engine, scope: str, assignment_id: UUID, identity, item: Command, correlation: UUID
+    engine, scope: str, assignment_id: UUID, identity, item: DispatchRequest, correlation: UUID
 ) -> AssignmentDetailView:
     aid = str(assignment_id)
 
@@ -2548,6 +2622,7 @@ def dispatch_assignment(
             c.in_transit_qty > 0 for c in cust_rows
         ):
             raise Problem(409, "invalid_transition")
+        _verify_dispatch_route_gate(s, sc, aid, actor, item, correlation)
         at = stamp(now())
         _update_assignment_lifecycle(s, sc, aid, task.version, "dispatched", "in_transit", at)
         trace(s, sc, "assignment.in_transit", aid, correlation, actor.user)

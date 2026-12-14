@@ -116,9 +116,38 @@ proposal (plans: proposed/approved)
 
 Physical warehouse loss (`POST /inventory/{stock_id}/adjust`) or lot invalidation that reduces eligible `on_hand` below unpicked `reserved` trims `reserved_qty` atomically (`reconcile_release`) and moves affected unpicked assignments into `reconciliation_required`.
 
+## Hazard operational state machine (`0007`, `backend/hazards_ops.py`)
+
+```
+unverified / under_review
+   │  (life-threatening: bridge_collapse/flooding/landslide >= 0.80 or >= 0.85 severity)
+   ├──► temporarily_restricted (precautionary=1; review deadline +2h)
+   │  (conflicting severity/modes across preserved reports)
+   ├──► under_review (conflict_flag=1)
+   │  (coordinator decision: POST /hazards/{hazard_id}/decision)
+   ├──► confirmed_blocked / confirmed_restricted
+   ├──► cleared ──(staleness >= 6h via expire-stale)──► stale_unknown
+```
+
+- Unverified citizen/volunteer reports can tighten precautions or flag `conflict_flag = 1`, but never downgrade `confirmed_blocked`, `confirmed_restricted`, or `temporarily_restricted`, and never clear active restrictions.
+- Stale blocked/restricted hazards remain active and flagged `stale=True`; only `cleared` and `unverified` expire to `stale_unknown`.
+
+## Versioned route & dispatch safety state machine (`0007`, `backend/routing_ops.py`, `backend/inventory_ops.py`)
+
+```
+pending ──(calculate + validate)──► feasible ◄──(recalculate pending job)── stale
+   │                                   │                                        ▲
+   └────────(no path / blocked)────────┴──► no_feasible_route (manual review)  │
+                                       │                                        │
+                          hazard/graph/destination/mode change ─────────────────┘
+```
+
+- `POST /assignments/{assignment_id}/route/calculate` computes and stores an immutable `route_records` entry (`status = "feasible"` | `"no_feasible_route"` | `"superseded"`); computing a route never transitions the assignment to `in_transit`.
+- `POST /assignments/{assignment_id}/dispatch` atomically verifies inside `BEGIN IMMEDIATE` (when a disaster `road_graphs` or `assignment_route_states` exists or `require_verified_route=True`) that the assignment holds a `feasible` route matching current `graph_version` and `hazard_version`, traverses zero active/confirmed hazard-blocked roads, and carries coordinator `override_reason` if `requires_manual_review=1`.
+
 ## Later operational gates
 
-The current API executes reservations, assignments, partial pickups/deliveries, returns and audited stock adjustments under coordinator/volunteer authorization. The following later gates remain open:
+The current API executes hazards, versioned NetworkX routing, reservations, assignments, partial pickups/deliveries, returns, audited stock adjustments, and atomic route dispatch gates under coordinator/volunteer authorization. The following later gates remain open:
 
-- Route enforcement gate: wire NetworkX / `decision_engine/routing.py` route calculation endpoints and `graph_version`/`hazard_version` dispatch gates (blocked-zone `reachable_incidents` filtering already feeds `allocation-snapshot` & `/allocations/propose`).
+- Frontend hazard/routing PWA reconciliation and offline cached route UX alignment on `origin/main`.
 - Delivery observation receipt signing: bridge operational deliveries (`deliver_custody`) with Ed25519 signed citizen/responder `receipts` and trusted key rotation.

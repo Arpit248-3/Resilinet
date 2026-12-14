@@ -300,3 +300,17 @@ Observed results:
 | Full custody lifecycle (`100 -> reserve 40 -> partial pickup 15+25 -> dispatch -> partial deliver 10+15 -> reject excess 16 -> return 15 -> repeat return blocked -> final 75 warehouse, 25 delivered, 0 reserved, 0 in transit`) | `test_full_custody_lifecycle_100_reserve_40_pickup_40_deliver_25_return_15` |
 | Wrong volunteer rejected (`404`); pre-pickup cancel releases once & reopens demand; post-pickup cancel never fabricates stock & reconciles cleanly | `test_pre_and_post_pickup_cancellation_and_ownership` |
 | Audited damage shortfall trims reserves & flags `reconciliation_required`, cross-warehouse transfer, `restock`, `count_adjustment`, duplicate JSON key rejection, and DB restart persistence | `test_physical_reconciliation_transfer_and_db_restart` |
+
+### Hazard Governance & Safe NetworkX Routing (`tests/test_hazards_routing.py`, `tests/test_storage.py`, `tests/test_api.py`, `tests/test_live.py`)
+
+Verified across `125 passed` backend tests (`tests/test_hazards_routing.py`: `6 passed in 13.52s`), `6 passed in 9.18s` browser tests (`browser_tests/`), and `181 passed in 0.76s` Arpit module tests (`intelligence/tests` + `decision_engine/tests`, excluding `decision_engine/tests/test_simulation.py` which raises `ModuleNotFoundError: No module named 'yaml'`).
+
+| Case | Test |
+| --- | --- |
+| Citizen/volunteer hazard observation, replay idempotency, conflicting report preservation, unauthorized confirm/clear rejection (`403`), precautionary `temporarily_restricted`, coordinator confirmation & clearance | `test_hazard_observation_auth_replay_contradiction_precaution_clearance` |
+| Missing location & unmatched `road_id` allowed without `(0, 0)` fabrication, swapped GeoJSON `[lat, lon]` & malformed coordinate `422` rejection, 6h staleness expiring `cleared` -> `stale_unknown` while keeping `confirmed_blocked` active | `test_stale_hazard_unknown_location_and_coordinate_ordering` |
+| Two-route graph fixture (`A->B->D` 200m vs `A->C->D` 500m), `e1` closure invalidating route & dynamically recalculating `[e3, e4]`, closing both producing `no_feasible_route` (`KNOWN_ROAD_CLOSURES`) with stock custody preserved | `test_two_route_graph_closure_alternative_and_no_feasible_route` |
+| Unsupported travel mode (`422`), disconnected destination node `E` (`DISCONNECTED_GRAPH`), vehicle mass/mode restrictions (`VEHICLE_RESTRICTED`), and rogue `plan_route` outputs rejected for overweight or hazard-blocked edges | `test_disconnected_graph_modes_mass_limits_and_malformed_engine_output` |
+| Concurrent late worker route calculation fenced as `superseded` without overwriting newer route, and destination/mode change invalidating active route | `test_stale_late_route_finish_and_destination_mode_invalidation` |
+| Atomic dispatch gate (`409` on stale/unverified hazard route or unauthorized volunteer override), alternative recalculation + volunteer offline ack (`map_tiles_status`, `offline_caveat`), in-transit hazard alert, and simulation contamination block (`409 simulation_contamination_blocked`) | `test_atomic_dispatch_gate_after_hazard_change_and_offline_volunteer` |
+| Stage 7 index query plan checks (`ix_road_edges_nodes`, `ix_auth_hazards_road`, `ix_hazard_reports_target`, `ix_route_states_status`, `ix_route_records_assign`), OpenAPI path count (`60`), and `0007` readiness (`HEAD=0007`, `59` app tables / `60` SQLite tables) | `test_storage.py`, `test_api.py`, `test_live.py` |
