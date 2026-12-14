@@ -29,6 +29,7 @@ import { EvidenceCenter } from '@/components/EvidenceCenter'
 import { GUIDED_STEPS, GuidedDemo } from '@/components/GuidedDemo'
 import { SiteDetail } from '@/components/Details'
 import { RegionMap } from '@/components/RegionMap'
+import { BengaluruOsmPanel } from '@/components/ops/BengaluruOsmPanel'
 import { LiveCustomSimulation } from '@/components/ops/LiveCustomSimulation'
 import { Button } from '@/components/ui/button'
 import simBundle from '@/fixtures/simulation.json'
@@ -110,7 +111,7 @@ export default function Simulation({
   opsToken?: string
   opsRole?: string
 }) {
-  const [tab, setTab] = useState<'lab' | 'live' | 'guided' | 'evidence'>('lab')
+  const [tab, setTab] = useState<'lab' | 'bengaluru' | 'live' | 'guided' | 'evidence'>('lab')
   const [scenarioId, setScenarioId] = useState<string>('baseline')
   const [destination, setDestination] = useState<string>(ops.villages[0]?.id ?? '')
   const [showAlt, setShowAlt] = useState<boolean>(true)
@@ -202,6 +203,15 @@ export default function Simulation({
           <button
             type="button"
             role="tab"
+            aria-selected={tab === 'bengaluru'}
+            className={'btn btn-small ' + (tab === 'bengaluru' ? 'btn-primary' : 'btn-outline')}
+            onClick={() => setTab('bengaluru')}
+          >
+            <RouteIcon /> Bengaluru OSM Routing
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === 'guided'}
             className={'btn btn-small ' + (tab === 'guided' ? 'btn-primary' : 'btn-outline')}
             onClick={() => setTab('guided')}
@@ -256,6 +266,8 @@ export default function Simulation({
       )}
 
       {tab === 'evidence' && <EvidenceCenter villageName={ops.name} />}
+
+      {tab === 'bengaluru' && <BengaluruOsmPanel />}
 
       {tab === 'live' && <LiveCustomSimulation opsToken={opsToken} opsRole={opsRole} />}
 

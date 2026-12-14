@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   Compass,
   House,
+  Layers,
   MapPin,
   Minus,
   Plus,
@@ -182,6 +183,14 @@ export function OperationsMap({
   const hasGeo = geoNodes.length === nodes.length && nodes.length > 0
   const [schematic, setSchematic] = useState(false)
   const [osmTiles, setOsmTiles] = useState(false)
+  const [layersOpen, setLayersOpen] = useState(false)
+  const [visibleLayers, setVisibleLayers] = useState({
+    corridor: true,
+    roads: true,
+    hazards: true,
+    responders: true,
+    zones: true,
+  })
   const [selectedNodeId, setSelectedNodeId] = useState<string>('')
 
   useEffect(() => {
@@ -217,42 +226,51 @@ export function OperationsMap({
           opacity: 0.45,
         }).addTo(map)
       }
-      for (const seg of SOUTH_CORRIDOR_SEGMENTS) {
-        L.polyline(seg.coordinates, {
-          color: '#324e68',
-          weight: 2,
-          dashArray: '4 4',
-          opacity: 0.7,
-        })
-          .addTo(map)
-          .bindTooltip(`${seg.name} · ${OSM_ATTRIBUTION}`)
+      if (visibleLayers.corridor) {
+        for (const seg of SOUTH_CORRIDOR_SEGMENTS) {
+          L.polyline(seg.coordinates, {
+            color: '#3e5c78',
+            weight: 2,
+            dashArray: '4 4',
+            opacity: 0.72,
+          })
+            .addTo(map)
+            .bindTooltip(`${seg.name}${seg.highway ? ` (${seg.highway})` : ''} · ${OSM_ATTRIBUTION}`)
+        }
       }
       L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map)
     }
 
     const activeRoads = new Set(route?.road_ids ?? [])
     const routeFeasible = route?.status === 'feasible'
-    for (const edge of edges) {
-      const a = coordById.get(edge.source_node_id)
-      const b = coordById.get(edge.destination_node_id)
-      if (!a || !b) continue
-      const style = edgeStyle(edge.road_id, hazards, activeRoads, routeFeasible)
-      const hasPolyline = !useSimple && Array.isArray(edge.polyline) && edge.polyline.length >= 2
-      const shapePts = hasPolyline ? edge.polyline! : [a, b]
-      const geomNote = hasPolyline ? 'Validated polyline' : 'Straight endpoints (schematic)'
-      L.polyline(shapePts, {
-        color: style.color,
-        weight: style.weight,
-        dashArray: style.dashArray,
-        opacity: 0.92,
-      })
-        .addTo(map)
-        .bindTooltip(
-          `${edge.road_name || edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')} · ${geomNote}`,
+    if (visibleLayers.roads) {
+      for (const edge of edges) {
+        const a = coordById.get(edge.source_node_id)
+        const b = coordById.get(edge.destination_node_id)
+        if (!a || !b) continue
+        const style = edgeStyle(
+          edge.road_id,
+          visibleLayers.hazards ? hazards : [],
+          activeRoads,
+          routeFeasible,
         )
+        const hasPolyline = !useSimple && Array.isArray(edge.polyline) && edge.polyline.length >= 2
+        const shapePts = hasPolyline ? edge.polyline! : [a, b]
+        const geomNote = hasPolyline ? 'Validated polyline' : 'Straight endpoints (schematic)'
+        L.polyline(shapePts, {
+          color: style.color,
+          weight: style.weight,
+          dashArray: style.dashArray,
+          opacity: 0.92,
+        })
+          .addTo(map)
+          .bindTooltip(
+            `${edge.road_name || edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')} · ${geomNote}`,
+          )
+      }
     }
 
-    if (!useSimple) {
+    if (!useSimple && visibleLayers.responders) {
       for (const resp of responders) {
         if (
           typeof resp.latitude !== 'number' ||
@@ -268,6 +286,18 @@ export function OperationsMap({
             : resp.position_status === 'stale'
               ? 'amber'
               : 'slate'
+        const ringColor =
+          tone === 'teal' ? '#43dfc6' : tone === 'amber' ? '#ffc065' : '#94a3b8'
+        if (typeof resp.accuracy_m === 'number' && Number.isFinite(resp.accuracy_m) && resp.accuracy_m > 0) {
+          L.circle([resp.latitude, resp.longitude], {
+            radius: Math.max(5, resp.accuracy_m),
+            color: ringColor,
+            weight: 1.5,
+            fillColor: ringColor,
+            fillOpacity: 0.14,
+            interactive: false,
+          }).addTo(map)
+        }
         const ageText = resp.age_seconds != null ? `${resp.age_seconds}s ago` : 'unrecorded'
         const accText = resp.accuracy_m != null ? ` · ±${Math.round(resp.accuracy_m)}m` : ''
         L.marker([resp.latitude, resp.longitude], {
@@ -281,28 +311,30 @@ export function OperationsMap({
     }
 
     const zoneById = new Map(zones.map((z) => [z.zone_id, z]))
-    for (const node of nodes) {
-      const pt = coordById.get(node.node_id)
-      if (!pt) continue
-      const z = node.zone_id ? zoneById.get(node.zone_id) : undefined
-      const silentCandidate = Boolean(z?.outreach_candidate)
-      const [Icon, tone] = nodeAppearance(node.kind, silentCandidate)
-      const active =
-        selectedNodeId === node.node_id ||
-        (Boolean(highlightZoneId) && node.zone_id === highlightZoneId)
-      const coordLabel =
-        node.latitude !== null && node.longitude !== null
-          ? `${node.latitude.toFixed(4)}°N, ${node.longitude.toFixed(4)}°E`
-          : 'Unmapped coordinates'
-      const marker = L.marker(pt, { icon: makePin(Icon, tone, node.name, active) })
-        .addTo(map)
-        .bindTooltip(
-          `${node.name} (${node.kind}) · ${coordLabel}${z ? ` · Zone ${z.name} (${z.estimated_risk ?? 'unassessed'})` : ''}`,
-        )
-      marker.on('click', () => {
-        setSelectedNodeId(node.node_id)
-        if (node.zone_id && onSelectZone) onSelectZone(node.zone_id)
-      })
+    if (visibleLayers.zones) {
+      for (const node of nodes) {
+        const pt = coordById.get(node.node_id)
+        if (!pt) continue
+        const z = node.zone_id ? zoneById.get(node.zone_id) : undefined
+        const silentCandidate = Boolean(z?.outreach_candidate)
+        const [Icon, tone] = nodeAppearance(node.kind, silentCandidate)
+        const active =
+          selectedNodeId === node.node_id ||
+          (Boolean(highlightZoneId) && node.zone_id === highlightZoneId)
+        const coordLabel =
+          node.latitude !== null && node.longitude !== null
+            ? `${node.latitude.toFixed(4)}°N, ${node.longitude.toFixed(4)}°E`
+            : 'Unmapped coordinates'
+        const marker = L.marker(pt, { icon: makePin(Icon, tone, node.name, active) })
+          .addTo(map)
+          .bindTooltip(
+            `${node.name} (${node.kind}) · ${coordLabel}${z ? ` · Zone ${z.name} (${z.estimated_risk ?? 'unassessed'})` : ''}`,
+          )
+        marker.on('click', () => {
+          setSelectedNodeId(node.node_id)
+          if (node.zone_id && onSelectZone) onSelectZone(node.zone_id)
+        })
+      }
     }
 
     const fit = () => {
@@ -334,6 +366,7 @@ export function OperationsMap({
     route?.status,
     schematic,
     selectedNodeId,
+    visibleLayers,
     zones,
   ])
 
@@ -374,9 +407,18 @@ export function OperationsMap({
     <section className="panel pad stack-tight">
       <div className="between flex-wrap gap-2">
         <div>
-          <h2>
-            <Compass /> {simulationMode ? 'Synthetic road & zone map' : 'Live operational map'}
-          </h2>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2>
+              <Compass /> {simulationMode ? 'Synthetic road & zone map' : 'Live operational map'}
+            </h2>
+            {!schematic && hasGeo && (
+              <span className="ops-badge-geo">
+                {simulationMode
+                  ? 'REAL GEOGRAPHY — SIMULATED DISASTER EXERCISE'
+                  : 'REAL GEOGRAPHY — BENGALURU OSM (ODbL)'}
+              </span>
+            )}
+          </div>
           <small className="muted">
             {schematic
               ? 'Schematic topology view · Coordinates preserved in details'
@@ -399,15 +441,51 @@ export function OperationsMap({
             </Button>
           )}
           {!schematic && hasGeo && (
-            <label className="ops-inline-check">
-              <input
-                type="checkbox"
-                checked={osmTiles}
-                disabled={!online}
-                onChange={(e) => setOsmTiles(e.target.checked)}
-              />
-              OSM street tiles {!online && '(offline)'}
-            </label>
+            <div className="ops-layer-wrap">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-expanded={layersOpen}
+                onClick={() => setLayersOpen((v) => !v)}
+              >
+                <Layers /> Map layers
+              </Button>
+              {layersOpen && (
+                <fieldset className="ops-layer-menu">
+                  <legend className="sr-only">Map layers</legend>
+                  {(
+                    [
+                      ['corridor', `Bengaluru OSM roads (${SOUTH_CORRIDOR_SEGMENTS.length})`],
+                      ['roads', 'Operational road edges & routes'],
+                      ['hazards', 'Blocked & restricted hazards'],
+                      ['responders', 'Responder GPS & accuracy rings'],
+                      ['zones', 'Zones & silent-zone beacons'],
+                    ] as const
+                  ).map(([key, labelText]) => (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        checked={visibleLayers[key]}
+                        onChange={() =>
+                          setVisibleLayers((prev) => ({ ...prev, [key]: !prev[key] }))
+                        }
+                      />
+                      {labelText}
+                    </label>
+                  ))}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={osmTiles}
+                      disabled={!online}
+                      onChange={(e) => setOsmTiles(e.target.checked)}
+                    />
+                    OSM street tiles {!online && '(offline)'}
+                  </label>
+                </fieldset>
+              )}
+            </div>
           )}
           <div className="ops-zoom-group" role="group" aria-label="Map zoom controls">
             <Button

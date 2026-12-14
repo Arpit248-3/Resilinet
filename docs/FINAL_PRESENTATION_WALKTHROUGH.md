@@ -1,37 +1,42 @@
 # ResiliNet Presentation Walkthrough (3-Minute & 7-Minute Scripts)
 
 ## Ground Rules During Live Demo
-- Always state clearly that the exercise uses fictional flood drill data (`Synthetic flood drill · cd5601cb`).
-- Never click irreversible actions casually on real evidence (`fb7247b3` physical phone report stays preserved).
+- Always state clearly that the exercise uses fictional flood drill data (`Synthetic flood drill · cd5601cb`) combined with real OpenStreetMap street geometry (`© OpenStreetMap contributors, ODbL`).
+- Keep physical phone report `fb7247b3` intact during coordinator walkthroughs.
 
 ---
 
-## Quick 3-Minute Flow (Core Thesis + Live Prototype)
+## Quick 3-Minute Flow (Core Thesis + Live Prototype + V3 Innovations)
 
-1. **Problem & Offline Citizen PWA (`http://127.0.0.1:4180/#citizen` or Android Phone)**:
-   - Show an existing offline-saved report (`fb7247b3` on phone or open `#operations` -> `Incidents` -> `Report evidence`), explaining client UUIDv4 preservation and IndexedDB survival across Airplane Mode + reload.
-2. **Command Center Overview (`http://127.0.0.1:4180/#operations`)**:
-   - Point out the top bar `Connected`, **`AI: ready · Queue: idle · Signer: ready`**, compact 6-metric strip, WG84 map with Depot/Ford/Ridge/Willow, **Silent-zone alert (`Reed Crossing`)**, and sanitized **`fb7247b3` report preview** (explaining why private prose & GPS coordinates remain withheld until coordinator detail inspection).
-3. **Live AI Intelligence (`#intelligence`)**:
-   - Use **Live SOS intelligence tester**: check **Attach test device GPS**, keep sample message (*"Six people trapped upstairs after flooding near Canal Bridge, two elderly need medical help, drinking water exhausted."*), click **`Analyze text (with device GPS)`**. Highlight **`sos-en-v2`**, `People: 6` (not confused with `2 elderly` or `1 medical`), explicit shortage (`water`), and honest warning `Verified location: No`.
-4. **Fairness Comparison Under Scarcity (`#simulation` -> `Simulation lab`)**:
-   - Switch to **`Simulation lab`** (`#simulation`). In **Interactive Disaster Lab** (12 Python-verified presets) select `inventory_scarcity`, then open **`Live Python Engine`** tab and click **`Run live Python simulation`** (`persisted: false`) showing real Python `FCFS` vs `Priority` trade-offs in ~120ms.
+1. **Offline Citizen PWA & Mobile Verification (`http://127.0.0.1:4180/#citizen`)**:
+   - Point out the 3 mobile tabs (`SOS & My Requests`, `Verify QR receipt`, `Corroboration`) and honest non-mesh / non-upvote disclosures.
+   - Show an offline-capable report (or `fb7247b3` on the synced coordinator dashboard), highlighting client UUIDv4 preservation and IndexedDB durability.
+2. **Command Center & Real Indian Geography (`http://127.0.0.1:4180/#operations`)**:
+   - Show **`AI: ready · Queue: idle · Signer: ready`**, the WGS84 map badge (`REAL GEOGRAPHY — BENGALURU OSM (ODbL)`), **Map layers** toggle (Bengaluru OSM streets, hazards, responder GPS + accuracy radius circles, silent-zone beacons), and **Reed Crossing** silent-zone alert.
+3. **Real South Bengaluru OSM Detour (`#simulation` → `Bengaluru OSM Routing`)**:
+   - Switch to **`Simulation lab`** → **`Bengaluru OSM Routing`**. Show real OSM corridor route `1208.8 m` along `Kenchenahalli Main Road` / `Janankshi Layout` / `80 Feet Road`.
+   - Click **`Simulate blocking Residential road connector (way 172671171)`** and highlight the recalculated `1330.6 m` detour via `2nd Cross Road` and `Pattanagere`, with `REAL GEOGRAPHY — SIMULATED DISASTER EXERCISE` clearly disclosed.
+4. **Live AI Intelligence & Mass SOS Clustering (`#intelligence` / `#incidents`)**:
+   - Run **Live SOS intelligence tester** (`sos-en-v2` + `StructuredLocation`) to prove subgroup separation and explicit water exhaustion handling.
+   - Explain `candidate-cluster-v1` (bounded diameter anti-chaining, never summing population estimates across redundant witness reports, human confirm-first clustering).
 
 ---
 
 ## Detailed 7-Minute Walkthrough
 
-1. **Offline Resilience & Phone Evidence**: Walk through offline capture on `#citizen`, IndexedDB queueing, backoff, and replay/conflict protection without duplicate records.
-2. **Privacy-Safe Incident Triage (`#incidents`)**: Show `fb7247b3` sanitized preview (`Urgency 90%`, `Confidence 50%`), explain why **Urgency** (emergency cues), **Confidence** (corroboration), and **Priority** (decision score) are intentionally separated; click **`Load operational detail`** to show explicit provenance.
-3. **Silent-Zone Detection (`#silent-zones`)**: Point to **`Reed Crossing · High-risk silent zone`** (`0` reports, high hazard `0.95`, `0.01` connectivity). Explain: *Missing reports establish neither safety nor confirmed casualties.*
-4. **Logistics, Route Hazards & Verification (`#logistics`, `#map`, `#verification`)**:
-   - Show supply conservation (`Available`, `Reserved`, `In transit`, `Delivered`), explain recommendation vs approved reservation, and show `Verification` 3-pillar statement (**signed statement** -> **Ed25519 signature** -> **independent physical proof caveat**).
-   - Fallback option: if internet/live DB should not be mutated during presentation logistics steps, expand **`Willow Bend exercise`** (`ExerciseDrill`) on `#overview` to step through the isolated 11-stage flood replay safely!
+1. **Offline Resilience & Phone Evidence**: Walk through Citizen PWA IndexedDB queueing, Service Worker shell reload (`41` Playwright specs verified), and idempotent replay (`POST /api/sync/events`).
+2. **Privacy-Safe Incident Triage & Clustering (`#incidents`)**: Inspect `fb7247b3` sanitized preview (`Urgency 90%`, `Confidence 50%`), **Advisory candidate cluster review**, and **`Load operational detail`** separation of unverified device GPS vs reported incident landmarks.
+3. **Silent-Zone Detection (`#silent-zones`)**: Point to **`Reed Crossing · High-risk silent zone`** (`0` reports, high hazard `0.95`, connectivity `0.01`): *Missing reports establish neither safety nor confirmed casualties.*
+4. **Fairness Comparison Under Scarcity (`#simulation`)**: Compare **FCFS vs Priority** across the 12 Python-verified presets AND click **`Run live Python simulation`** (`POST /simulation/run`, `persisted: false`) for real-time recalculation.
+5. **Cryptographic Ed25519 QR Verification (`#verification` & `#citizen`)**:
+   - Explain **Format A (Self-contained Ed25519 + RFC 8785 JCS)** vs **Format B Reference URI**, plus `.resilinet-receipt.json` export.
+   - Show how citizen/coordinator verifiers import a signed QR PNG or JSON offline, verify signature math against cached `/api/disasters/{id}/keys` public keys (`Offline Ed25519 signature VALID`), and immediately reject a `+1` tampered quantity — while clearly separating cryptographic record integrity from independent physical handover proof.
 
 ---
 
-## Pre-Presentation Optional Physical Handset Check (When USB Plugged In)
+## Consolidated Physical Motorola Edge 60 Pro Checklist (When USB Connected)
 
-1. Connect Motorola Edge 60 Pro -> accept USB debugging prompt -> run `.\scripts\start_integrated_demo.ps1`.
-2. Open Chrome / installed PWA on `http://127.0.0.1:4180/#citizen`.
-3. Confirm existing synced report (`fb7247b3`) remains listed in **My requests**; toggle offline + submit one new fictional drill message with GPS -> restore network -> confirm new report syncs cleanly and appears on `#incidents` as `sos-en-v2`.
+Follow `docs/LIVE_GPS_VERIFICATION.md` (`adb devices` → `adb reverse tcp:4180 tcp:4180`):
+1. Confirm `fb7247b3` intact on `#citizen` (`My requests`).
+2. Test responder live location start/stop (`#missions` / `#responder`) and confirm marker + GPS `±m` accuracy ring on coordinator `#operations`.
+3. Scan/upload a signed receipt QR offline inside Citizen PWA **`Verify QR receipt`** tab.

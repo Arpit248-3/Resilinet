@@ -9,13 +9,16 @@ import {
   House,
   LifeBuoy,
   MapPin,
+  QrCode,
   ShieldAlert,
+  Users,
   Utensils,
 } from 'lucide-react'
 import { directory, enqueue, type DeviceGps } from '@/outbox'
 import { disaster,exerciseMode } from '@/api/operational'
 import { demo } from '@/api/client'
 import type { CitizenSync } from '@/useCitizenSync'
+import { ReceiptQrTools } from '@/components/ops/ReceiptQrTools'
 import {Account, Connection, Requests, label} from '@/components/SyncPanel'
 import { Button } from '@/components/ui/button'
 import { clock } from '@/lib/utils'
@@ -49,6 +52,7 @@ export function Citizen({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
+  const [citizenTab, setCitizenTab] = useState<'sos' | 'qr' | 'corroboration'>('sos')
   const queue = sync.queue
   const recent = queue.items?.find(r=>r.event_id===saved)
   const gpsLine =
@@ -63,7 +67,10 @@ export function Citizen({
   ]
     .filter(Boolean)
     .join('\n')
-  const showQueue = () => document.getElementById('queue')?.focus()
+  const showQueue = () => {
+    setCitizenTab('sos')
+    setTimeout(() => document.getElementById('queue')?.focus(), 0)
+  }
   useEffect(() => {
     if (location.hash.endsWith('/queue')) showQueue()
   }, [])
@@ -147,8 +154,103 @@ export function Citizen({
         {disaster?(exerciseMode?'Synthetic drill. Use fictional reports only.':'Guest reports sync with the operation when online.'):demo?'Fictional reports only. This exercise syncs with a local test server.':'Exercise only. Online reports sync with the configured server.'} Saving on this device does not contact emergency services or use device-to-device mesh radio.
       </p>
       <Connection sync={sync} shell={shell}/>
-      {!disaster&&!demo&&<Account sync={sync}/>}
-      {sync.scope && <>
+      <div className="tab-bar" role="tablist" aria-label="Citizen workspace tools">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={citizenTab === 'sos'}
+          className={'btn btn-small ' + (citizenTab === 'sos' ? 'btn-primary' : 'btn-outline')}
+          onClick={() => setCitizenTab('sos')}
+        >
+          <ShieldAlert /> SOS &amp; My Requests
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={citizenTab === 'qr'}
+          className={'btn btn-small ' + (citizenTab === 'qr' ? 'btn-primary' : 'btn-outline')}
+          onClick={() => setCitizenTab('qr')}
+        >
+          <QrCode /> Verify QR receipt
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={citizenTab === 'corroboration'}
+          className={'btn btn-small ' + (citizenTab === 'corroboration' ? 'btn-primary' : 'btn-outline')}
+          onClick={() => setCitizenTab('corroboration')}
+        >
+          <Users /> Corroboration
+        </button>
+      </div>
+      {citizenTab === 'qr' && (
+        <section className="panel pad stack min-w-0">
+          <div className="stack-tight">
+            <h2>Verify signed relief delivery QR receipt</h2>
+            <small className="muted">
+              Scan, upload, or paste a delivery receipt QR offline using this device&apos;s cached trusted
+              Ed25519 keys. Signature checks server record integrity only; inspect supplies before signing
+              physical confirmation.
+            </small>
+          </div>
+          <ReceiptQrTools
+            online={sync.online}
+            defaultDisasterId={disaster || 'cd5601cb-79ba-4cc4-91c0-7dcaeeee0001'}
+            compact
+          />
+        </section>
+      )}
+      {citizenTab === 'corroboration' && (
+        <section className="panel pad stack">
+          <div className="stack-tight">
+            <h2>Independent community corroboration</h2>
+            <p className="notice amber">
+              Lightweight citizen upvoting is disabled by design until dedicated v0.2 backend
+              deduplication contracts (<code>POST /api/disasters/&#123;id&#125;/reports/&#123;event_id&#125;/corroborate</code>) are
+              approved — anonymous vote counters cannot prove independent witnesses.
+            </p>
+            <small className="muted">
+              How corroboration works today: every separate synced SOS report with unique client UUID
+              and timestamp feeds the backend <code>source-decay-v1</code> fusion &amp;{' '}
+              <code>candidate-cluster-v1</code> triage pipeline, where coordinators review opposing and
+              supporting reports without altering your original submission.
+            </small>
+          </div>
+          <div className="meter-card stack-tight">
+            <strong>Submit a separate witness / status update (real synced SOS)</strong>
+            <small className="muted">
+              Pre-fills a new device-queued report with its own UUID so corrections or counter-observations
+              are durably preserved alongside earlier messages.
+            </small>
+            <div className="flex gap-2 flex-wrap">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  write('Corroborating witness update: conditions match earlier flooded area report.')
+                  setCitizenTab('sos')
+                }}
+              >
+                Confirm flooded / urgent conditions
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  write('Condition update: road / situation changed since earlier report — ')
+                  setCitizenTab('sos')
+                }}
+              >
+                Report changed or opposing conditions
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
+      {citizenTab === 'sos' && !disaster&&!demo&&<Account sync={sync}/>}
+      {citizenTab === 'sos' && sync.scope && <>
       <button className="between queue-link" onClick={showQueue}>
         <span>
           <CloudUpload /> My requests

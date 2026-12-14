@@ -758,6 +758,8 @@ function Desk({
               receipt={receipt}
               verification={verification}
               disabled={disabled}
+              online={online}
+              token={token}
               onRun={run}
               requestApi={get}
               onSelectReceipt={setReceipt}
@@ -810,6 +812,8 @@ function Desk({
                 receipt={receipt}
                 verification={verification}
                 disabled={disabled}
+                online={online}
+                token={token}
                 onRun={run}
                 requestApi={get}
                 onSelectReceipt={setReceipt}

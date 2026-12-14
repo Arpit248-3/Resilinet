@@ -1,28 +1,27 @@
-# ResiliNet Final Test Execution Report
+# ResiliNet Final Test Execution Report (Version 3 Release)
 
 **Workspace:** `C:\Users\arpit\projects\Resilinet-integration`  
-**Branch:** `integration/phase-7` (`c0acd11`, pre-documentation code baseline)  
-**Environment:** Windows 11, Python 3.13.17 (`venv-integration`), SQLite 3.53.4, Node + Vite v8.4.2, Playwright Chromium  
+**Branch:** `integration/phase-7`  
+**Environment:** Windows 11, Python 3.13.17 (`venv-integration`), SQLite, Node + Vite v8.4.2, Playwright Chromium
 
-> Every result below was directly observed from command execution in this session after the final code edit. Overlapping isolated reruns are listed separately and never summed as extra unique tests.
+> Every check reported below reflects directly observed command output executed after our final code edits. Overlapping isolated reruns are itemized cleanly and never summed as duplicate tests.
 
-## 1. Automated Verification Summary
+## 1. Automated Verification Matrix
 
-| Suite | Command | Unique Count | Final Run Result | Notes |
+| Suite | Exact Command | Count | Result | Scope & Conditions |
 | --- | --- | --- | --- | --- |
-| Python static lint | `python -m ruff check backend migrations tests browser_tests` | — | **Pass (`0` issues)** | Run after final merge & edits |
-| Frontend TypeScript + Vite connected build | `tsc --noEmit` + `VITE_DISASTER_ID=... npm run build` | — | **Pass (`✓ built in 3.18s`)** | Rebuilt cleanly with connected disaster ID after standalone suite |
-| Intelligence & Decision Engine unit tests | `python -m pytest intelligence decision_engine -q` | **214** | **214 passed** (`3.83s`) | Covers `sos-en-v2`, TF-IDF, fusion, priority, silent zones, allocation, routing, simulation/orchestrator |
-| Backend wire & schema contracts | `python -m pytest backend/tests -q` | **32** | **32 passed** (`14.29s`) | OpenAPI schema + fixture storage checks |
-| Connected browser E2E suite | `python -m pytest browser_tests -v` | **8** | **8 passed** (`122.56s`) | `test_acceptance.py` (1), `test_phase7_e2e.py` (1), `test_sync_browser.py` (6); ran against connected `frontend/dist` + Uvicorn + Chromium |
-| Full backend suite (`tests/`) — full sweep | `python -m pytest tests -q --tb=short` | **164** | **157 passed, 5 failed, 2 errors** (`719.35s`) | All 7 non-passes were transient `504 request_timeout` against the 5s `tests/conftest.py` request cap during monolithic Windows SQLite temp-DB DDL I/O |
-| Backend `504` affected modules — isolated rerun | `pytest tests/test_intelligence_integration.py tests/test_inventory_execution.py tests/test_phase8b_operations_e2e.py::test_readiness_degradation_and_recovery tests/test_sync.py::test_reconnect_pressure tests/test_sync.py::test_foreign_pending_parent_cannot_attach tests/test_worker.py::test_expired_fence -v` | **28** *(subset of 164)* | **28 passed, 0 failed** (`93.31s`) | Confirms zero logic/contract failures in the 7 transient `504` cases |
-| Standalone Playwright + Axe suite | `PLAYWRIGHT_PORT=4185 PLAYWRIGHT_API_PORT=4186 npm test` (`!disaster`) | **36** | **35 passed, 1 timed out** (`2.3m`) | Timeout in `offline.spec.ts:50` during parallel cold Vite optimizer startup |
-| Standalone `offline browser restart` rerun | `npx playwright test tests/offline.spec.ts -g "offline browser restart"` | **1** *(subset of 36)* | **1 passed** (`26.0s`) | Passed cleanly in isolation before connected rebuild |
-| Live `:4180` M1/M3/M5/M6 & 5-viewport audit | Custom Playwright check on `http://127.0.0.1:4180/` | **4 live flows + 6 viewport checks** | **Pass (`0` page errors, `0` overflows)** | Verified `DependencyHealth`, `/intelligence/analyze`, `/roads/nearest`, `/simulation/run`, `1440/1366/1280/768/390` + `#citizen` `390` |
+| Python Static Lint (`ruff`) | `python -m ruff check intelligence decision_engine/india_routing.py decision_engine/tests/test_india_routing.py scripts/fetch_bengaluru_osm.py tests/test_trust_interop.py` | — | **Pass (`0` errors)** | Verified after final Python/lint edits |
+| Frontend TypeScript + Exercise Build | `tsc --noEmit` + `npm run build` (`!VITE_DISASTER_ID`) | — | **Pass (`✓ built in 2.88s`)** | Compiled prior to standalone Playwright suite |
+| Frontend TypeScript + Connected Build | `tsc --noEmit` + `VITE_DISASTER_ID=cd5601cb-79ba-4cc4-91c0-7dcaeeee0001 npm run build` | — | **Pass (`✓ built in 3.57s`)** | Active connected bundle deployed on `http://127.0.0.1:4180/` |
+| Intelligence & Decision Engine | `python -m pytest intelligence decision_engine -q` | **224** | **224 passed (`5.06s`)** | 214 baseline + `test_clustering.py` (5) + `test_india_routing.py` (5) after final edits |
+| Connected E2E + Interop + Telemetry | `python -m pytest tests/test_trust_interop.py tests/test_gps_telemetry_missions.py browser_tests -v` | **15** | **15 passed (`214.55s`)** | `test_trust_interop.py` (2), `test_gps_telemetry_missions.py` (5), `browser_tests/` (8 connected Chromium tests against real FastAPI/SQLite) |
+| Standalone Playwright + Axe Accessibility | `PLAYWRIGHT_PORT=4185 PLAYWRIGHT_API_PORT=4186 playwright test --workers=1` | **41** | **40 passed, 1 timed out (`2.7m`)** | All new `qr_crypto.spec.ts` (2), `v3_features.spec.ts` (3), and 4-viewport WCAG Axe `visual.spec.ts` (4) passed; single transient 45s cold persistent-context timeout in `offline.spec.ts:50` |
+| Isolated Rerun of `offline browser restart` | `playwright test tests/offline.spec.ts:50 --workers=1` | **1** *(subset of 41)* | **1 passed (`22.1s` test / `25.6s` total)** | Confirmed clean persistent Service Worker + IndexedDB offline reload recovery |
 
-## 2. Live Runtime & Data Preservation Checks
+## 2. Live Running Stack & Data Preservation Verification
 
-- `http://127.0.0.1:4173/` (Fallback Demo): HTTP `200`, untouched throughout testing.
-- `http://127.0.0.1:8000/api/health/dependencies`: `{"status":"ready","ready":true,"database":"ready","database_writable":true,"migration_head_match":true,"intelligence":"ready","decision_engine":"ready","routing":"ready","simulation":"ready","signing":"ready","worker":"ready","receipt_worker":"ready","worker_queue":"idle"}`.
-- `phase7.sqlite3`: Alembic `0010 (head)`, `PRAGMA integrity_check == ok`, `reports == 4`, `deliveries == 0`, physical phone report `fb7247b3` preserved at `nlp_version = sos-en-v1`.
+- **Fallback Demo Server (`http://127.0.0.1:4173/`):** HTTP `200`, untouched throughout Version 3 development.
+- **Integrated Command Center (`http://127.0.0.1:4180/`):** HTTP `200`, refreshed with latest `VITE_DISASTER_ID=cd5601cb-79ba-4cc4-91c0-7dcaeeee0001` build.
+- **Backend Dependency Health (`http://127.0.0.1:8000/api/health/dependencies`):** `{"status": "ready", "ready": true, "worker": "ready", "receipt_worker": "ready", "migration_head_match": true}`.
+- **Persistent SQLite Integration DB (`phase7.sqlite3`):** `4` persisted reports, `1` incident, `0` deliveries; original Motorola Edge 60 Pro report `fb7247b3` intact (`cd5601cb`).
+- **Inherited Unmodified Backend Suite Baseline:** Earlier full `tests/` sweep recorded `157 passed, 5 failed, 2 errors` with `28/28` passing on isolated reruns (`backend/`, `contracts/` remained untouched by Version 3 changes).

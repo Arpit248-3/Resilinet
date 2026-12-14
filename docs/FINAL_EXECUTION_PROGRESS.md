@@ -4,25 +4,23 @@
 **Deadline:** December 15, 2026 Mentorship Presentation  
 **Live Stack Preserved:** Fallback `http://127.0.0.1:4173/#command` + Integrated `http://127.0.0.1:4180/#operations` + FastAPI `http://127.0.0.1:8000`
 
-## Completed Milestones
+## Completed Milestones (Phase 7 + Phase 8A–K + Version 3 Innovations)
 
-1. **Phase A1–A3 (Recovery & `sos-en-v2` Runtime Verification)**:
-   - Verified `RESILINET` git state, backed up live SQLite DB (`phase7.sqlite3`) and Ed25519 keys into `%LOCALAPPDATA%\ResiliNet\backups\`.
-   - Fixed Service Worker update auto-activation (`frontend/src/pwa.ts`) with strict guard so existing open tabs update on rebuild without reloading first-time sessions mid-login.
-   - Restarted live `backend.worker` on updated `sos-en-v2` + `StructuredLocation` and verified unseen multi-subset, sufficiency, exhaustion, contradiction, and negation reports via read-only `POST /intelligence/analyze`.
-2. **Phase B–E (Command Center, Map Polylines, Responder Telemetry & Live Simulation UI)**:
-   - Modularized `Operations.tsx` into semantic section workspaces (`StatusBanner`, `IncidentWorkspace`, `LiveSosAnalyzer`, `SilentZoneWorkspace`, `LogisticsWorkspace`, `MissionWorkspace`, `VerificationWorkspace`, `ExerciseDrill`).
-   - Integrated `POST /intelligence/analyze`, `POST /simulation/run`, `GET /roads/graph` polyline metadata, `GET /roads/nearest`, `GET /reports/{id}`, `GET/PUT/POST /responders/*`, `GET/POST /missions/*`, and `/api/health/dependencies`.
-3. **Phase F (Joint Integration with Himanshu `origin/feat/backend-final` `aaa37cc`)**:
-   - Tested forward-only Alembic `0008 -> 0010` upgrade on isolated backup copy (`integrity=ok`, `reports=4`, `fb7247b3` preserved at `sos-en-v1`), then safely upgraded live `phase7.sqlite3`.
-   - Merged `origin/feat/backend-final` (`aaa37cc`) at `3ceb750`, resolving `Operations.tsx` and `preintegration.spec.ts` cleanly.
-4. **Phase G–H (Security Audit & Multi-Suite Test Execution)**:
-   - Fixed static SyncPanel text ambiguity (`test_citizen_to_receipt`) and `refresh()` request volume that triggered `HTTP 429` under burst tests.
-   - Re-ran Ruff, intelligence (`214`), backend contract (`32`), backend integration (`164`, with 7 transient `504` under monolithic load passing `28/28` in isolation), connected browser (`8/8`), and Playwright (`36/36` across full + isolated rerun).
-5. **Phase I–K (Windows Startup Helper, Credential Helper & Final Release Docs)**:
-   - Added non-destructive `scripts/start_integrated_demo.ps1` and `scripts/copy_demo_password.ps1`.
-   - Authored consolidated release, audit, acceptance, startup, walkthrough, and handoff documentation without exposing secrets or raw coordinates.
-
-## Pending Physical-Device Step (Requires Connected Phone)
-
-- ADB check during final verification found no USB device attached (`error: no devices/emulators found`). Physical Motorola Edge 60 Pro PWA verification (`fb7247b3`) remains intact from Phase 7; optional final post-0010 handset walkthrough checklist is documented in `docs/FINAL_PRESENTATION_WALKTHROUGH.md`.
+1. **Phase A–K Baseline (Verified Integration Foundation)**:
+   - Joint FastAPI + SQLite (`Alembic 0010`) integration with Himanshu (`origin/feat/backend-final` `aaa37cc`, merge `3ceb750`), modular command center workspaces, `sos-en-v2` + `StructuredLocation` workers, responders/missions (`M1–M8`), live `POST /simulation/run`, `start_integrated_demo.ps1`, and preserved phone report `fb7247b3` (`sos-en-v1`, 4 live DB reports).
+2. **Version 3 Priority 1 — Real Indian Street-Map Data & MultiDiGraph Detour Routing**:
+   - Extracted South Bengaluru OSM highway corridor via `scripts/fetch_bengaluru_osm.py` (`datasets/bengaluru_osm_corridor.json`, `frontend/src/data/bengaluruCorridor.json`, `frontend/src/data/bengaluruGraph.json`): `180` real OSM ways, `345` intersections, `445` directed segments, explicit ODbL 1.0 attribution.
+   - Implemented `decision_engine/india_routing.py` (`MultiDiGraph`, Haversine distance, `oneway` preservation, swapped Indian coordinate validation, primary + detour routing around closed ways, `unreachable` handling) and browser `frontend/src/lib/osmRouting.ts` + `BengaluruOsmPanel.tsx` (`#simulation` → `Bengaluru OSM Routing` tab).
+   - Upgraded `OperationsMap.tsx` with selectable map layers (`Map layers` popover), `REAL GEOGRAPHY — SIMULATED DISASTER EXERCISE` badge, and ODbL street overlay (`corridor.ts`).
+3. **Version 3 Priority 2 — Responder GPS Uncertainty Rings & Verification**:
+   - Added proportional `accuracy_m` uncertainty radius rings (`L.circle`) and age/accuracy tooltips on responder markers in `OperationsMap.tsx`; documented consolidated Motorola Edge 60 Pro hardware checklist in `docs/LIVE_GPS_VERIFICATION.md`.
+4. **Version 3 Priority 3 — End-to-End Ed25519 QR Receipts & Offline Web Crypto Verification**:
+   - Implemented `frontend/src/lib/cryptoReceipt.ts` matching `backend/trust_ops.py` (`ResiliNet.receipt.v1\n` + RFC 8785 JCS + exact UTC microseconds + sorted UUIDs/items) and IndexedDB trusted-key cache synced exclusively from `GET /api/disasters/{id}/keys` (refusing untrusted embedded keys).
+   - Built `ReceiptQrTools.tsx` inside both Coordinator `#verification` (`VerificationWorkspace.tsx`) and Citizen PWA (`Citizen.tsx` → `Verify QR receipt` tab): QR PNG generation (`qrcode`), Format A self-contained / Format B URI codecs, `.resilinet-receipt.json` export, live camera `jsQR` scanner with MediaStream cleanup, QR PNG upload decoder, online & offline Ed25519 verification, and `+1 quantity` tamper check.
+   - Verified cross-language Python-to-browser Ed25519 signature bytes and QR image roundtrip (`tests/test_trust_interop.py`, `frontend/tests/qr_crypto.spec.ts`).
+5. **Version 3 Priority 4–6 — Mass SOS Clustering, Coordinator Confirm Queue & Citizen Mobile Polish**:
+   - Built `intelligence/clustering.py` (`candidate-cluster-v1`: Haversine + GPS accuracy slack, temporal window, TF-IDF + category + landmark alignment, bounded cluster diameter anti-chaining, source deduplication tracking, conservative non-summation population estimation) + `160`-report benchmark.
+   - Integrated `frontend/src/lib/candidateClusters.ts` + `Advisory candidate cluster review` inside `IncidentWorkspace.tsx` (`Confirm cluster → Create incident` / `Link cluster to ...` / `Dismiss suggestion` via existing `PUT /reports/{id}/incident`).
+   - Added responsive mobile tab navigation (`SOS & My Requests`, `Verify QR receipt`, `Corroboration`) to `Citizen.tsx` with honest witness-report corroboration workflow (no fake local upvotes).
+6. **Version 3 Priority 7–8 — Honest Native Toolchain Boundary Disclosure**:
+   - Inspected local toolchain (`No JDK/Gradle`, Android SDK `platform-tools` only without `platforms/`, `adb devices` empty) and documented deferred `mobile/nearby-relay` & media upload scopes in `docs/NEARBY_COMMUNICATION_STATUS.md`.

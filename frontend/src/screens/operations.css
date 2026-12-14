@@ -139,6 +139,47 @@
 .ops-inline-check input {
   width: auto !important;
 }
+.ops-layer-wrap {
+  position: relative;
+}
+.ops-layer-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 225px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--base);
+  box-shadow: 0 12px 28px rgba(4, 9, 21, 0.55);
+  display: grid;
+  gap: 6px;
+}
+.ops-layer-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #dbe5f3;
+  cursor: pointer;
+}
+.ops-layer-menu input {
+  width: auto !important;
+}
+.ops-badge-geo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid #2b6e65;
+  background: #102a2a;
+  color: #5ce6d0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 .ops-legend {
   display: flex;
   flex-wrap: wrap;
@@ -182,6 +223,9 @@
   border-radius: 8px;
   padding: 12px;
   font-size: 0.9rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .ops-tags {
   display: flex;

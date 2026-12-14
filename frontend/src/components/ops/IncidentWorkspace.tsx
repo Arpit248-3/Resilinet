@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, BrainCircuit, Search, ShieldAlert } from 'luci
 import { Button } from '@/components/ui/button'
 import { LiveSosAnalyzer } from '@/components/ops/LiveSosAnalyzer'
 import { disaster } from '@/api/operational'
+import { buildAdvisoryClusters } from '@/lib/candidateClusters'
 import {
   cmd,
   percent,
@@ -169,7 +170,16 @@ export function IncidentWorkspace({
   const [filter, setFilter] = useState<'all' | 'review' | 'unassigned'>('all')
   const [reportDetails, setReportDetails] = useState<Record<string, ReportDetailResult>>({})
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({})
+  const [dismissedClusters, setDismissedClusters] = useState<Record<string, boolean>>({})
   const stock = data.inventory[0]
+
+  const candidateClusters = useMemo(
+    () =>
+      buildAdvisoryClusters(data.reports, reportDetails).filter(
+        (c) => !dismissedClusters[c.clusterId],
+      ),
+    [data.reports, dismissedClusters, reportDetails],
+  )
 
   const filteredIncidents = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -661,6 +671,133 @@ export function IncidentWorkspace({
               </Button>
             ))}
           </div>
+        </div>
+      )}
+
+      {expandedWorkspace && mode === 'incidents' && candidateClusters.length > 0 && (
+        <div className="ops-ai-box stack-tight">
+          <div className="between flex-wrap gap-2">
+            <strong className="teal">
+              Advisory candidate cluster review ({candidateClusters.length})
+            </strong>
+            <span className="ops-tag amber">Requires coordinator confirmation · Never auto-merged</span>
+          </div>
+          <small className="muted">
+            Grouped provisionally by emergency category, time window, and area/GPS proximity. Counts are
+            never automatically summed across witness reports.
+          </small>
+          {candidateClusters.map((cluster) => (
+            <div key={cluster.clusterId} className="ops-row stack-tight">
+              <div className="between flex-wrap gap-2">
+                <b>
+                  {cluster.clusterId} · {cluster.members.length} unassigned SOS reports · cohesion{' '}
+                  {Math.round(cluster.cohesionScore * 100)}%
+                </b>
+                <small className="muted">
+                  Window {cluster.timeSpanMinutes}m
+                  {cluster.maxDiameterM !== null ? ` · max ${cluster.maxDiameterM} m` : ''}
+                </small>
+              </div>
+              <div className="ops-tags">
+                {cluster.areaHints.map((area) => (
+                  <span key={area} className="ops-tag">
+                    Area: {area}
+                  </span>
+                ))}
+                {cluster.sharedNeeds.map((need) => (
+                  <span key={need} className="ops-tag teal">
+                    Need: {readable(need)}
+                  </span>
+                ))}
+                {cluster.sharedCategories.map((cat) => (
+                  <span key={cat} className="ops-tag">
+                    {readable(cat)}
+                  </span>
+                ))}
+              </div>
+              {cluster.explanation.map((line) => (
+                <small key={line} className="muted">
+                  {line}
+                </small>
+              ))}
+              <div className="ops-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() =>
+                    onRun(async () => {
+                      const newIncidentId = uuid()
+                      await requestApi(
+                        '/reports/' + cluster.anchor.event_id + '/incident',
+                        {
+                          schema_version: 1,
+                          change_id: uuid(),
+                          incident_id: newIncidentId,
+                          create_incident: true,
+                          expected_version: cluster.anchor.link_version,
+                        },
+                        'PUT',
+                      )
+                      for (const member of cluster.members.slice(1)) {
+                        await requestApi(
+                          '/reports/' + member.event_id + '/incident',
+                          {
+                            schema_version: 1,
+                            change_id: uuid(),
+                            incident_id: newIncidentId,
+                            expected_version: member.link_version,
+                          },
+                          'PUT',
+                        )
+                      }
+                      await onRefresh()
+                    })
+                  }
+                >
+                  Confirm cluster → Create incident
+                </Button>
+                {data.incidents.slice(0, 2).map((inc) => (
+                  <Button
+                    key={inc.incident_id}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={disabled}
+                    onClick={() =>
+                      onRun(async () => {
+                        for (const member of cluster.members) {
+                          await requestApi(
+                            '/reports/' + member.event_id + '/incident',
+                            {
+                              schema_version: 1,
+                              change_id: uuid(),
+                              incident_id: inc.incident_id,
+                              expected_version: member.link_version,
+                            },
+                            'PUT',
+                          )
+                        }
+                        await onRefresh()
+                      })
+                    }
+                  >
+                    Link cluster to {short(inc.incident_id)}
+                  </Button>
+                ))}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setDismissedClusters((prev) => ({ ...prev, [cluster.clusterId]: true }))
+                  }
+                >
+                  Dismiss suggestion
+                </Button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 

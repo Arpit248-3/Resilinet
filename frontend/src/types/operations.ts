@@ -429,14 +429,29 @@ export type ReportDetailResult = {
 
 export type Receipt = {
   receipt: {
+    receipt_schema_version?: number
     receipt_id?: string
     delivery_id?: string
+    event_id?: string
     assignment_id?: string
+    disaster_id?: string
+    warehouse_ids?: string[]
+    custody_refs?: string[]
+    volunteer_id?: string
+    attestation_type?: string
     issuer_id?: string
     issued_at?: string
+    reported_at?: string
+    recorded_at?: string
     observed_at?: string
     key_id?: string
-    items: { resource_id?: string; unit?: string; quantity: number }[]
+    items: {
+      resource_id?: string
+      resource_name?: string
+      stock_id?: string
+      unit?: string
+      quantity: number
+    }[]
   }
   signature_b64: string
 }

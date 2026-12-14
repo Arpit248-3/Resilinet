@@ -1,6 +1,8 @@
 import { FileCheck, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { exerciseMode } from '@/api/operational'
+import { ReceiptQrTools } from '@/components/ops/ReceiptQrTools'
+import type { SignedReceiptBundle } from '@/lib/cryptoReceipt'
 import { readable, short, type Board, type Receipt } from '@/types/operations'
 
 export function VerificationWorkspace({
@@ -8,6 +10,8 @@ export function VerificationWorkspace({
   receipt,
   verification,
   disabled,
+  online = true,
+  token,
   onRun,
   requestApi,
   onSelectReceipt,
@@ -19,6 +23,8 @@ export function VerificationWorkspace({
   receipt?: Receipt
   verification: string
   disabled: boolean
+  online?: boolean
+  token?: string
   onRun: (fn: () => Promise<void>) => Promise<void>
   requestApi: <T>(url: string, body?: object, method?: string) => Promise<T>
   onSelectReceipt: (r: Receipt) => void
@@ -157,6 +163,21 @@ export function VerificationWorkspace({
           )}
         </div>
       )}
+
+      <ReceiptQrTools
+        inspectedBundle={
+          receipt?.receipt?.receipt_id && receipt.receipt.disaster_id
+            ? (receipt as unknown as SignedReceiptBundle)
+            : null
+        }
+        online={online}
+        token={token}
+        defaultDisasterId={data.disaster_id}
+        onImportedBundle={(bundle) => {
+          onSelectReceipt(bundle as unknown as Receipt)
+          onClearVerification()
+        }}
+      />
     </section>
   )
 }
