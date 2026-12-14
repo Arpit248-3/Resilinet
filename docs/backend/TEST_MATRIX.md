@@ -1,5 +1,9 @@
 # Test matrix
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
 ## Integration gate
 
 The [final run](FINAL_VERIFICATION.md) supersedes historical path counts and integration availability. Default pytest discovery spans `tests/`, `backend/tests/`, `decision_engine/tests/`, and `intelligence/tests/`. Verified totals across all suites on `integration/full-system`:

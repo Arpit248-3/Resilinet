@@ -1,5 +1,7 @@
 # Final Frontend–Backend Integration Contract (API `v1.2.0`)
 
+For Phase 8B use the [current API](backend/PHASE_8B_ENDPOINTS.md), [verification](backend/PHASE_8B_STATUS.md) and [Windows startup](WINDOWS_INTEGRATION_STARTUP.md). Earlier milestones below use the previous schema.
+
 **Status**: Authoritative contract implemented on branch `feat/backend-final` (alembic `HEAD = 0009`, `110` OpenAPI paths verified via `GET /openapi.json`).
 
 This document supersedes earlier draft extension proposals (`docs/OPENAPI_V0_2_PROPOSAL.md`) and specifies exact live HTTP endpoints, authentication, schemas, state constraints, idempotency, error formats, and verified examples across Web (Coordinator/Responder) and Android (Citizen/Responder) clients.

@@ -1,5 +1,9 @@
 # Operational HTTP and engine contracts
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
 Use the generated [/openapi.json](http://127.0.0.1:8000/openapi.json) for exact field definitions, unions and constraints. The integrated application serves 82 paths at API version 1.2.0. JSON payloads use integer `schema_version` 1 where specified. [Run the connected build](HANDOFF.md) before using these endpoints. The [reconciliation runbook](RECONCILIATION.md) covers review and corrections.
 
 ## Endpoint map

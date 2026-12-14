@@ -1,5 +1,9 @@
 # Final verification report
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
 ## Integrated baseline · 14 December 2026
 
 Branch `integration/full-system` unites Himanshu's hardened backend (`himanshu/backend-integration` through `75f4905`) with Arpit's frontend, contracts, intelligence, and decision-engine packages (`origin/feat/arpit-development` merged through `68428e3`, preserving `ebe235b` and `5c3b015`), integrated in `647a411`, hardened in `aa87b05` (delivery replay/channel separation, explicit observation promotion, rejected observation block, current-evidence custody fulfillment accounting, explicit `.select_from(delivery_events)` join fix, obsolete-evidence reconciliation, and three regression tests), and verified in this final engineering gate. Arpit's separate `origin/feat/arpit-preintegration` (`8043063`) experimental `/api/v1` responder branch was inspected and intentionally left unmerged so working connected flows are preserved without protocol breakage.

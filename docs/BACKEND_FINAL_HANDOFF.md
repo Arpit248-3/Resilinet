@@ -1,5 +1,7 @@
 # Backend Final Handoff (`feat/backend-final`)
 
+For Phase 8B use the [current API](backend/PHASE_8B_ENDPOINTS.md), [verification](backend/PHASE_8B_STATUS.md) and [Windows startup](WINDOWS_INTEGRATION_STARTUP.md). Earlier milestones below use the previous schema.
+
 For frontend web dashboard, responder workspace, and Citizen/Responder Android integration with Arpit (`integration/phase-7`).
 
 ## 1. Branch & Baseline

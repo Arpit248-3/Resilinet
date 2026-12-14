@@ -1,5 +1,20 @@
 # Handoff
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
+Use the following query on a revision 0009 backup to identify duplicate accepted missions before starting the forward-only migration. Review the underlying assignments, owners and goods in transit with the coordinator before proceeding.
+
+```sql
+SELECT disaster_id, owner_user_id, COUNT(*) AS active_count
+FROM assignment_mission_states
+WHERE owner_user_id IS NOT NULL
+  AND mission_status IN ('acknowledged', 'en_route', 'arrived')
+GROUP BY disaster_id, owner_user_id
+HAVING COUNT(*) > 1;
+```
+
 ## Integrated application · 14 December 2026
 
 Use `integration/full-system` for the Stage 9 milestone, or `feat/backend-final` for completed Phases H1–H12 (`0009 (head)`, `75` app tables, `110` OpenAPI paths, [`docs/BACKEND_FINAL_HANDOFF.md`](../BACKEND_FINAL_HANDOFF.md), [`docs/FINAL_FRONTEND_BACKEND_CONTRACT.md`](../FINAL_FRONTEND_BACKEND_CONTRACT.md), and `scripts/start_dev_stack.ps1` / [`docs/WINDOWS_INTEGRATION_STARTUP.md`](../WINDOWS_INTEGRATION_STARTUP.md)). This baseline joins Himanshu's hardened backend with Arpit's development history (`68428e3`) while keeping `origin/feat/arpit-preintegration` (`8043063`) experimental `/api/v1` drafts unmerged. See the [verification report](FINAL_VERIFICATION.md), [operational API](INTEGRATION_CONTRACTS.md) and [consistency checks](RECONCILIATION.md). The earlier prototype documents and frozen YAML describe a separate exercise.

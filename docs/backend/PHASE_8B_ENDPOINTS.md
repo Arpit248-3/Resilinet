@@ -1,8 +1,8 @@
 # ResiliNet Phase 8B Backend Endpoints & Integration Contract
 
-**Branch:** `feat/backend-final`  
-**Schema version:** `1` (`schema_version: 1`)  
-**Scope:** Extension of the hardened `/api/*` and `/api/disasters/{disaster_id}/*` operational API connecting Arpit's Phase 8A intelligence improvements (`intelligence/interfaces.py::StructuredLocation`, `sos-en-v2`), authorized report previews, responder telemetry/missions, live AI/simulation, geographic routing, and subsystem health/readiness probes.
+Branch `feat/backend-final` uses schema version 1. See the [full path and field index](PHASE_8B_FIELDS.md) and [verification record](PHASE_8B_STATUS.md).
+
+The `/api/*` and `/api/disasters/{disaster_id}/*` operational API connects Arpit's Phase 8A intelligence improvements (`intelligence/interfaces.py::StructuredLocation`, `sos-en-v2`), authorized report previews, responder telemetry/missions, live AI/simulation, geographic routing, and subsystem health/readiness probes.
 
 ---
 
@@ -101,46 +101,130 @@
 
 ---
 
-## 3. Responder Identity, Missions & Foreground Telemetry (`/api/disasters/{disaster_id}/*`, aliases under `/api/*`)
+## 3. Using the operational API
 
-*(Audit/hardening continues in M3–M4; currently active schema baseline `0009`:)*
+All routes below are implemented on `feat/backend-final` at revision `0010`. [The generated field index](PHASE_8B_FIELDS.md) lists the full paths, query parameters, request and response models, optional properties, nullability and enums from the 129-path FastAPI service. Inspect the running schema at `GET /openapi.json`. The frozen prototype YAML and `/api/v1` client remain separate. There are no proposed endpoints in these tables.
 
-| Method & Path | Role | Request / Query | Response Summary |
-| --- | --- | --- | --- |
-| `GET /responders/me/profile` | `volunteer`, `coordinator` | Scoped path/query | `ResponderProfileView` (`availability`, `sharing_status`, `sharing_seq`, `position_status`, last fix) |
-| `PUT /responders/me/availability` | `volunteer`, `coordinator` | `{schema_version: 1, availability}` | Updated `ResponderProfileView` |
-| `POST /responders/me/location-sharing/start` | `volunteer`, `coordinator` | `LocationSharingStartRequest` | Activates foreground sharing (`sharing_status: "active"`) |
-| `POST /responders/me/location-sharing/stop` | `volunteer`, `coordinator` | `LocationSharingStopRequest` (`clear_latest?`) | Monotonic `sharing_stopped_at` barrier |
-| `POST /responders/telemetry` | `volunteer`, `coordinator` | `TelemetrySubmitRequest` (also `POST /api/sync` `event_type: "telemetry"`) | `TelemetryIngestResult` (`accepted`, `duplicate`, `ignored_stale`, `rejected_sharing_stopped`) |
-| `GET /responders/positions` | `coordinator` ONLY | Optional `volunteer_id`, `include_stopped` | `ResponderPositionsResponse` (`fresh`, `stale`, `last_known`, `sharing_stopped`, `unavailable`) |
-| `GET /missions`, `GET /missions/{assignment_id}` | Assigned `volunteer` or `coordinator` | Optional `volunteer_id`, `mission_status` | `MissionListResponse` / `MissionView` (`items`, `incident_location`, `destination_location`, `route_status`) |
-| `POST /assignments/{assignment_id}/acknowledge` | Assigned `volunteer` or `coordinator` | `MissionAckRequest` | Moves `assigned -> acknowledged` (no auto-pickup) |
-| `POST /assignments/{assignment_id}/mission-status` | Assigned `volunteer` or `coordinator` | `MissionStatusRequest` (`en_route`, `arrived`) | Route-gated transition (`en_route` checks `_verify_dispatch_route_gate`) |
+Use `POST /api/auth/login` with `{"username":"demo","password":"<private exercise password>"}` in demo mode. Keep the returned `access_token` in memory. Use `Authorization: Bearer <access_token>` except for public health and the guest capability flow. The token determines the actor. A user must hold an active grant in the selected disaster.
 
----
+**Reading the examples** — Prefix scoped paths with `/api/disasters/{disaster_id}`. Substitute UUIDs for `A` (assignment), `P` (plan), `V` (volunteer), `E` (event), `H` (hazard), `R` (route or road as named in the request), `S` (run), `L` (delivery), `W` (warehouse), `B` (resource), `N` and `T` (nodes). `t` means an RFC 3339 timestamp. Each row is a separate request. JSON responses are illustrative excerpts of HTTP 200 bodies. Use the linked field index to deserialize the entire result.
 
-## 4. Geographic Routing & Road Network (`/api/disasters/{disaster_id}/*`)
+| Prefix | Example JSON to merge with the request fragment |
+|---|---|
+| `J` | `{"schema_version":1}` |
+| `Q` | `{"schema_version":1,"request_id":"190dc596-2cc0-4288-8fba-43bc11020f52"}` |
+| `Q2` | `{"schema_version":1,"request_id":"190dc596-2cc0-4288-8fba-43bc11020f52","expected_version":2}`. Replace 2 with the indicated current version. |
+| `F` | `{"schema_version":1,"event_id":"db4c500c-b010-4ab7-80a6-d01b3bd49dd5"}` |
 
-*(Audit/hardening continues in M5:)*
+Generate fresh UUIDs per change. Retry `Q` with exactly the same actor, operation, ID and body. A replay may return the original snapshot. Refresh the entity after retry. `F` identifies a field observation, including across offline retries. `J` alone carries no command key. GET requests have no body or version precondition. Use response versions from the affected entity. Never advance versions locally. All scoped routes support the common error envelope `{"schema_version":1,"error":{"code":"stale_version","message":"Stale version","correlation_id":"<uuid>"}}`.
 
-- `PUT /roads/nodes/{node_id}` & `PUT /roads/edges/{road_id}` (`coordinator`): store directed NetworkX topology vertices, coordinates, optional multi-vertex `polyline`, `way_id`, `road_name`.
-- `GET /roads/graph` (`volunteer`, `coordinator`): returns vertices, directional edges, stitched polylines (`geometry_status: "polyline" | "straight_endpoints"`), graph/hazard versions, and `simulation_mode`.
-- `GET /roads/nearest` / `/api/roads/nearest` (`volunteer`, `coordinator`): nearest road graph nodes within `max_distance_m`.
-- `PUT /assignments/{assignment_id}/route-target`, `POST /routes`, `GET /routes/{assignment_id}`, `POST /routes/{assignment_id}/acknowledge`: versioned hazard-aware NetworkX routing returning stitched `geometry_points`, excluded blocked edges, `no_feasible_route` when disconnected, and staleness detection on graph/hazard updates.
+Handle `401` expired or missing authentication, `403` insufficient role or scope, `404` absent or concealed resource, `409 conflict`, `409 stale_version`, `409 invalid_transition`, `413` oversized input, `422 invalid_request`, `429` throttling, `503 database_busy`, `503 database_unavailable`, `503 engine_unavailable` and `504 request_timeout`. Honor `Retry-After`, refetch on conflicts and preserve uncertain command IDs. No fabricated success or replacement route on errors.
 
----
+| Preview and advice | Permission and example request | Successful response excerpt |
+|---|---|---|
+| `GET /api/dashboard?disaster_id={disaster_id}&limit=25&offset=0` | Coordinator, optional `since` | `{"reports":[{"assessment_status":"pending","summary":null,"requires_review":null}]}` |
+| `GET /reports/{E}` | Owner or coordinator | `{"event_id":"E","location_status":"reported"}`. Private operational detail includes text and may include precise coordinates. |
+| `GET /reports/{E}/status?details=true` | Owner or unexpired `X-Report-Capability` alone | `{"event_id":"E","status":"assessed","processing_status":"completed"}` |
+| `POST /intelligence/analyze` | Volunteer or coordinator, `J + {"text":"Need water","locale":"en-IN"}` | `{"advisory_only":true,"persisted":false,"verified_location":false}` |
 
-## 5. Dynamic Disaster Simulation (`POST /api/disasters/{disaster_id}/simulation/run` & `/api/simulation/run`)
+### Responder position and availability
 
-*(Audit/hardening continues in M6:)*
+Self means the authenticated volunteer or coordinator. The coordinator reads other responders only via scoped positions. Set availability explicitly, start sharing with consent and retain the returned server epoch. Restart sharing after a device change or sequence reset. A newer start takes over. Stop locally even when offline. Send the stop command on reconnection. No background tracking is implied.
 
-- **Role:** `coordinator` ONLY (`simulation_only: true`, `persisted: false`).
-- Delegates to `decision_engine.orchestrator.run_live_simulation` with real `intelligence.review_sos` and `intelligence.fuse_evidence`. Preserves zero mutation of SQLite operational tables.
+| Scoped method and path | Permission and example request | Successful response excerpt |
+|---|---|---|
+| `GET /responders/me/profile` | Self | `{"availability":"unknown","sharing_status":"unavailable","sharing_seq":0}` |
+| `PUT /responders/me/availability` | Self, `Q + {"availability":"available","transport_mode":"car","expected_version":1}` | `{"availability":"available","version":2}` |
+| `POST /responders/me/heartbeat` | Self, `Q + {"transport_mode":"car","observed_at":"t"}` | `{"last_heartbeat_at":"t","transport_mode":"car"}` |
+| `POST /responders/me/location-sharing/start` | Self, `Q` | `{"sharing_status":"active","sharing_seq":1}` |
+| `POST /responders/telemetry` | Self, `F + {"assignment_id":"A","latitude":12.91,"longitude":77.55,"accuracy_m":8,"observed_at":"t","location_source":"gps","sharing_seq":1,"client_seq":7}` | `{"status":"accepted","accepted_as_latest":true,"position_status":"fresh"}` |
+| `POST /responders/me/location-sharing/stop` | Self, `Q + {"clear_latest":true}` | `{"sharing_status":"stopped","latest_latitude":null}` |
+| `GET /responders/positions?volunteer_id={V}&include_stopped=true` | Coordinator | `{"positions":[{"user_id":"V","position_status":"last_known","age_seconds":450}]}` |
 
----
+Within one epoch send increasing `client_seq` with `sharing_seq`. An older epoch, repeated sequence or sequence downgrade cannot replace a sequenced fix. Legacy clients without either field have only timestamp ordering within a session. Never interleave legacy and sequenced senders. Accepted offline envelopes may carry an ignored or stopped result. Handle `duplicate`, `ignored_stale`, `rejected_sharing_stopped`, `409 sharing_inactive` and `422 future_timestamp`. Recent coordinate history is limited to 50 per responder. The deduplication record survives trimming. Stopping without clearing can retain a historical fix.
 
-## 6. Health, Liveness & Readiness Probes
+Age uses the earlier observation and receipt time. Fresh lasts through 120 seconds, stale through 300, then last known. Also handle `unavailable` and `sharing_stopped`. Availability is `unknown` until declared or otherwise established. `available`, `on_mission` and `off_duty` are distinct from location freshness. Heartbeats provide no safety confirmation. A return of stock is a custody event. There is no separate live returning or distress flag.
 
-- `GET /api/health/live`: process liveness `{ "status": "alive" }` (never depends on DB or optional engines).
-- `GET /api/health` & `GET /api/health/ready`: checks DB readiness (`database`), plus optional component status (`intelligence`, `routing`, `signing`: `"ready"` or `"degraded"`). Returns HTTP `503` ONLY when DB/schema is unavailable or unmigrated. *(Audit/expansion continues in M7.)*
-- `GET /api/v1/health`: legacy compatibility probe preserved (`getHealth`).
+### Mission creation, acceptance and custody
+
+C means coordinator. I means coordinator with inventory write. V means the assigned volunteer. A proposal alone creates no reservation. Approval and execution are separate. Do not duplicate plan creation after an uncertain response. Check the existing `plan_id` first. The proposal returns `plan_id`, `items`, `version`, `status`, `stale`, `escalations` and `requires_medical_review`. Use the assignment IDs returned by execution.
+
+| Scoped method and path | Permission and example request | Successful response excerpt |
+|---|---|---|
+| `POST /allocations/propose` | C, `J + {"plan_id":"P","warehouse_id":"W"}` | `{"plan_id":"P","version":1,"status":"proposed","stale":false}` |
+| `POST /plans/{P}/approve` | C, `Q1` using plan version | `{"entity_id":"P","version":2}` |
+| `POST /plans/{P}/execute` | I, `Q2 + {"volunteer_id":"V","policy":"all_or_nothing"}` | `{"status":"committed","assignment_ids":["A"]}` |
+| `PUT /assignments/{A}/owner` | C, `Q1 + {"volunteer_id":"V"}` with replacement owner | `{"entity_id":"A","version":2}` |
+| `GET /missions?mission_status=assigned` | V or C, optional `volunteer_id` | `{"missions":[{"assignment_id":"A","mission_status":"assigned"}]}` |
+| `GET /missions/{A}` | V or C | `{"version":1,"mission_version":1,"incident_site_verified":false}` |
+| `POST /assignments/{A}/acknowledge` | V, `Q1 + {"expected_mission_version":1}` | `{"mission_status":"acknowledged","lifecycle_status":"reserved"}` |
+| `POST /assignments/{A}/decline` | V or C, `Q1 + {"reason":"Transport unavailable"}` | `{"extended_status":"declined","reassignment_required":true}` |
+| `POST /assignments/{A}/mission-status` | V or C, `Q + {"status":"held","reason":"Road closed"}` | `{"extended_status":"held"}` |
+| `GET /assignments/{A}` | V or C | `{"assignment_id":"A","version":1,"lifecycle_status":"reserved"}` |
+| `POST /assignments/{A}/pickup` | V or C, `Q1` | `{"lifecycle_status":"picked_up","items":[{"in_transit_qty":40}]}` |
+| `POST /assignments/{A}/dispatch` | V or C, `Q2 + {"require_verified_route":true}` | `{"lifecycle_status":"in_transit"}` |
+| `POST /assignments/{A}/deliver` | V or C, `Q3 + {"items":[{"resource_id":"B","quantity":15,"unit":"piece"}]}` | `{"lifecycle_status":"partially_delivered"}` |
+| `POST /assignments/{A}/return` | V or C, `Q3 + {"reason":"Return unopened packs"}` | `{"lifecycle_status":"returned"}` |
+| `POST /assignments/{A}/hold` | I, `Q1 + {"reason":"Review stock"}` | `{"lifecycle_status":"held"}` |
+| `POST /assignments/{A}/cancel` | I, `Q1 + {"reason":"Duplicate allocation"}` | `{"lifecycle_status":"cancelled"}` |
+| `POST /assignments/{A}/fail` | I, `Q1 + {"reason":"Vehicle unavailable"}` | `{"lifecycle_status":"failed"}` |
+| `POST /assignments/{A}/reconcile` | I, `Q4 + {"reason":"Reviewed loss","items":[{"resource_id":"B","lost_quantity":5,"unit":"piece"}]}` | `{"items":[{"reconciled_loss_qty":5}]}` |
+| `POST /deliveries` | V or C, `F + {"assignment_id":"A","expected_version":3,"captured_at":"t","items":[{"resource_id":"B","quantity":15,"unit":"piece"}]}` | `{"status":"accepted","assignment_lifecycle_status":"partially_delivered","signature_status":"signature_pending"}` |
+| `GET /deliveries/{L}` | V or C | `{"signature_status":"signed","receipt_id":"<receipt UUID>"}` |
+| `POST /deliveries/{L}/correct` | C, `Q + {"expected_assignment_version":4,"action_kind":"reverse","reason":"Duplicate entry"}` | `{"record_status":"corrected"}` |
+
+Send `expected_version` and `expected_mission_version` on acknowledge, decline and mission progress when known. They are optional for legacy clients. Assignment custody commands require the assignment version. Acknowledge acquires one active mission per responder per disaster. Multiple pending offers can coexist. Older pickup clients acquire acceptance in the pickup transaction. Handle `409 responder_off_duty`, `409 responder_already_on_mission`, `409 mission_inactive` and `409 custody_in_transit`.
+
+Keep `mission_status`, `extended_status` and `lifecycle_status` separate. Progress commands are `en_route`, `arrived`, `held`, `resumed`, `aborted` and `reassignment_required`. Refresh after each change. Holds preserve active ownership. A decline retains the reservation for explicit reassignment or release. Reassignment with goods in transit requires reconciliation. Returns, partial deliveries and completion come from custody accounting. Use `/deliveries` for auditable delivery and its separate asynchronous receipt. Choose one delivery interface per handoff. A signature does not prove physical handoff.
+
+### Geographic routing
+
+Use graph coordinates in WGS84 degrees and distances in metres. Query a current authorized fix, depot or manually validated point. Inspect candidates and choose nodes explicitly. No automatic dispatch to reported device GPS. A report centroid is an estimate. The coordinator-selected destination may be a staging location. If status is `location_not_routable` or coordinates are missing, request human review. No external map lookup is required.
+
+| Scoped method and path | Permission and example request | Successful response excerpt |
+|---|---|---|
+| `GET /roads/graph` | V or C | `{"graph_version":4,"hazard_version":1,"nodes":[{"node_id":"N"}],"edges":[]}` |
+| `PUT /roads/nodes/{N}` | C, `Q0 + {"name":"Depot","kind":"depot","location":{"latitude":12.9,"longitude":77.5,"source":"manual"}}` | `{"entity_id":"N","version":1}` |
+| `PUT /roads/edges/{R}` | C, `Q0 + {"source_node_id":"N","destination_node_id":"T","distance_m":500,"allowed_modes":["car"]}` | `{"entity_id":"R","version":1}` |
+| `GET /roads/nearest?latitude=12.9&longitude=77.5&accuracy_m=12&max_distance_m=500&limit=3` | Volunteer or C | `{"status":"candidates","matched":true,"matches":[{"node_id":"N","distance_m":0}]}` |
+| `PUT /assignments/{A}/route-target` | C, `Q1 + {"from_node_id":"N","to_node_id":"T","transport_mode":"car"}` | `{"status":"pending","route_id":null}` |
+| `POST /assignments/{A}/route/calculate` | V or C, `Q + {"include_precautionary_blocks":true}` | `{"status":"feasible","route_id":"R","distance_m":500,"travel_time_s":null}` |
+| `GET /assignments/{A}/route` | V or C | `{"status":"stale","requires_acknowledgement":true}` |
+| `POST /assignments/{A}/route/ack` | V or C, `Q2 + {"route_id":"R"}` | `{"volunteer_ack_route_id":"R","requires_acknowledgement":false}` |
+| `POST /hazards/observations` | Scoped citizen, volunteer or C, `F + {"road_id":"R","observed_at":"t","reported_severity":0.95,"hazard_type":"flooding","description":"Bridge submerged"}` | `{"hazard_id":"H","hazard_version":2}` |
+| `POST /hazards/{H}/decision` | C, `Q1 + {"decision":"confirmed_blocked","effective_severity":0.95,"blocked_modes":["all"],"reason":"Bridge closure"}` | `{"operational_state":"confirmed_blocked","version":2}` |
+
+Use graph entity versions for road edits (zero creates), hazard version for decisions and assignment version for target and acknowledgement. Calculation accepts an optional request UUID. Supply it for retried writes. `409 route_target_missing`, `graph_missing`, `route_stale`, `route_blocked_by_hazard` and `simulation_contamination_blocked` require fresh context. Include matching `simulation_mode` and `scenario_id` on exercise graph writes and observations.
+
+The nearest query requires distance plus supplied accuracy within the radius. Its response includes `schema_version`, `disaster_id`, echoed `query`, `status`, `matched` and `matches` with ID, name, kind, zone, latitude, longitude and distance. The graph returns scope, graph and hazard versions, simulation flags, nodes and edges. Display `geometry` as ordered named latitude/longitude pairs. `straight_endpoints` is schematic, `unavailable_no_coordinates` has no street trace. Supplied edge shapes follow node order, within 15 m at the endpoints. `travel_time_s` is null without segment timing. Show `freshness_status`, `last_synced_at`, warnings and offline caveat. Treat `pending`, `stale` and `no_feasible_route` as unusable. Recalculate after a closure and acknowledge the current route ID before relying on it.
+
+### Coordinator simulation
+
+`POST /simulation/run` is read-only. Use `J + {"seed":1729,"capacity":80}` to receive `{"simulation_only":true,"persisted":false}` with engine output. Inject synthetic data only. A stateful exercise is available in development with the locked dev dependencies. A production start returns `403 simulation_disabled`. The two controls serve different purposes.
+
+| Scoped method and path | Coordinator example request | Successful response excerpt |
+|---|---|---|
+| `POST /simulation/runs` | `Q + {"simulation_run_id":"S","spec":{"schema_version":1,"seed":1729,"capacity":80}}` | `{"status":"running","step_index":0,"max_steps":11}` |
+| `GET /simulation/runs/{S}` | No body | `{"status":"running","seed":1729,"simulation_mode":true}` |
+| `POST /simulation/runs/{S}/pause` | `Q` | `{"status":"paused","step_index":0}` |
+| `POST /simulation/runs/{S}/resume` | `Q` | `{"status":"running","step_index":0}` |
+| `POST /simulation/runs/{S}/step` | `Q + {"expected_step_index":0}` | `{"step_index":1,"current_stage":"sos_arrival"}` |
+| `POST /simulation/runs/{S}/advance` | `Q + {"expected_step_index":1,"steps":10}` | `{"status":"completed","step_index":11,"current_stage":"dashboard_updated"}` |
+| `POST /simulation/runs/{S}/reset` | `Q` | `{"status":"running","step_index":0,"step_history":[]}` |
+
+Step and advance share one implementation. Always include the last observed index, even though the wire schema allows omission. A missing or mismatched index on a running run returns `409 stale_version`. A paused run returns `409 simulation_paused`. Retry the identical request after a lost response. Use a new request ID after reset. A busy engine can return `429` and an unavailable drill `503 simulation_unavailable`.
+
+Start runs the configurable advisory engine plus a fixed Willow Bend workflow in a separate temporary database. A seed controls the exercise partial quantity. Other engine overrides affect forecast fields only. The server persists the synthetic spec, redacted results, cursor, history and deduplication data. `persisted_to_operational_db:false` means no synthetic domain rows enter operational stock, reports, missions or receipts. Stepping reveals committed results. It does not rerun inventory transactions. Reset rewinds only S. Temporary signing keys and passwords are discarded. The receipt summary is never an operational issuer. Show the server cursor, event IDs and `simulated_state`. Use the connected Operations screen for playback. The Simulation tab still supports recorded presets.
+
+### Public health
+
+All four GETs below take no body, query, token, idempotency key or version. Core health returns 503 when schema validation or a write reservation fails. Optional failures return 200 with `degraded`. Do not use degraded dependencies as a restart signal.
+
+| Exact request | Successful response excerpt | Client use |
+|---|---|---|
+| `GET /api/health/live` | `{"status":"alive"}` | Process liveness, independent of database and engine |
+| `GET /api/health` | `{"status":"ready","ready":true,"database":"ready"}` | Existing readiness client |
+| `GET /api/health/ready` | `{"ready":true,"status":"degraded","signing":"degraded"}` | Durable core, including with an unprovisioned signer |
+| `GET /api/health/dependencies` | `{"ready":true,"database_writable":true,"migration_head_match":true,"worker":"ready","receipt_worker":"ready","worker_queue":"idle","decision_engine":"ready","simulation":"ready"}` | Capability and queue detail |
+
+Core signing checks provisioned scopes. Dependencies checks all active scopes. More than eight scopes report degraded to bound key reads. Engine checks use local imports. Simulation health indicates the advisory engine. Each continuous worker writes a heartbeat about every 10 seconds, considered recent for 45 seconds. `idle`, `active`, `backlogged` (over 100) and `unavailable` describe the analysis queue. Heartbeats and queue depth do not certify completion of a particular job. Use the receipt record to confirm signing.

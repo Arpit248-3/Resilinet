@@ -1,5 +1,13 @@
 # State machines
 
+## Phase 8B on `feat/backend-final`
+
+Use the [current verification record](PHASE_8B_STATUS.md), [API guide](PHASE_8B_ENDPOINTS.md), [field index](PHASE_8B_FIELDS.md) and [Windows launcher](../WINDOWS_INTEGRATION_STARTUP.md). Revision `0010` has 80 application tables and 129 FastAPI paths. The sections below retain earlier integration history. Where startup, schema or endpoints differ, use these Phase 8B references.
+
+Accepting or taking custody acquires the disaster and responder lock before stock movement. A hold retains it. Decline before pickup preserves the reservation and history. Reassignment during transit preserves custody for reconciliation. Mission, assignment, incident and receipt states progress separately. The migration backfills accepted locks and refuses conflicting legacy owners. Inspect each conflict before migration. Restore a verified backup to a separate directory if necessary.
+
+A sharing epoch and sequence fence delayed fixes. The coordinator receives historical freshness even after a restart. A worker heartbeat is independent of queue depth. The isolated exercise stores only scoped run state and command history in the live database. Reset never removes operational rows.
+
 ## Integration rules
 
 - The connected citizen flow persists the submission and capability before sending. A short IndexedDB transaction claims the batch. Matching operation, batch, index, event and receipt time are required for acknowledgment. Invalid and conflicting events require review. Transient failures leave pending retries. Legacy exercise stores are separate.
