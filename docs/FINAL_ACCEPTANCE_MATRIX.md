@@ -1,0 +1,24 @@
+# ResiliNet Final Acceptance Matrix
+
+Classification vocabulary strictly reflects observed verification evidence as of December 14, 2026:
+- **Implemented and physically verified**: Verified end-to-end on physical Motorola Edge 60 Pro + live automated suites.
+- **Implemented and automated-tested**: Verified via live FastAPI/SQLite/Playwright/pytest suites; requires hardware rerun only if re-checking on physical phone post-`0010`.
+- **Implemented but not fully verified**: Implemented and compiled; full multi-user physical handset live check pending USB phone reconnection.
+- **Deferred**: Intentionally scoped out (P2).
+
+| Capability | Status | Actual Verification Method | Result | Physical-Device Status | Remaining Limitation | Owner |
+| --- | --- | --- | --- | --- | --- | --- |
+| Offline Citizen PWA install & reload | **Implemented and physically verified** | Phase 7 Motorola Edge 60 Pro Airplane Mode test + `offline.spec.ts` + `test_acceptance.py` | Pass | Verified on Motorola Edge 60 Pro (pre-`0010` schema; same SW shell mechanism) | None for core offline SOS | Arpit |
+| Offline SOS GPS capture & SQLite durability | **Implemented and physically verified** | Physical phone report `fb7247b3` (`±12m`) across FastAPI restart + `test_phase7_e2e.py` | Pass | Verified (`fb7247b3`, `4` DB reports) | Device GPS kept unverified until coordinator confirmation | Joint |
+| Live Intelligence `sos-en-v2` + `StructuredLocation` | **Implemented and automated-tested** | `pytest intelligence decision_engine` (`214 passed`), live `POST /intelligence/analyze`, `test_phase7_e2e.py` | Pass | Post-`0010` live physical SOS check not repeated (USB unplugged) | English rules only; confidence is not calibrated truth probability | Joint |
+| Sanitized Coordinator Report Previews (`M2`) | **Implemented and automated-tested** | `test_phase8b_location_preview.py`, `test_phase7_e2e.py`, live `:4180/#incidents` | Pass | Verified via Playwright | Private prose/coords hidden until coordinator `Load operational detail` | Himanshu / Arpit |
+| Explainable Priority & Emergency Override | **Implemented and automated-tested** | `decision_engine` unit tests + `test_acceptance.py` + `test_phase7_e2e.py` | Pass | Verified via Playwright | Human judgment required for life-safety escalation | Arpit |
+| Silent-Zone Detection & Telemetry (`Reed Crossing`) | **Implemented and automated-tested** | `test_silent_zones.py`, `test_acceptance.py`, `test_phase7_e2e.py` | Pass | Verified via Playwright | Missing reports establish neither safety nor confirmed casualties | Arpit |
+| Inventory Allocation, FEFO & Custody Lifecycle | **Implemented and automated-tested** | `test_inventory_execution.py` (12 cases), `test_acceptance.py` | Pass | Verified via Playwright | Prototype scope uses single-node SQLite transactions | Himanshu / Arpit |
+| Hazard-Aware NetworkX Routing & Snapping | **Implemented and automated-tested** | `test_live_simulation_geo.py`, `test_acceptance.py`, live `GET /roads/nearest` | Pass | Verified via Playwright | Synthetic graph edges (`straight_endpoints` unless polyline provided); no travel-time ETA | Joint |
+| Ed25519 Receipt Signing & Tamper Detection | **Implemented and automated-tested** | `test_deliveries_trust.py`, `test_acceptance.py`, `:4180/#verification` | Pass | Verified via Playwright | Proves statement authenticity/integrity, not independent physical delivery proof | Himanshu / Arpit |
+| Responder Missions & Foreground GPS Telemetry (`M3`/`M4`) | **Implemented and automated-tested** | `test_gps_telemetry_missions.py`, `test_phase8b_operations_e2e.py`, `:4180/#missions` UI checks | Pass | Live phone GPS watcher as volunteer not run with USB disconnected | Foreground PWA tracking only; stops when closed/revoked | Joint |
+| Simulation Lab (12 Presets, Drill Replay, Live Python Engine) | **Implemented and automated-tested** | `simulation.spec.ts`, `test_phase7_e2e.py` (`Drill`), live `:4180/#simulation` `POST /simulation/run` | Pass | Verified via Playwright | Isolated sandbox (`persisted: false`), never alters live stock or reports | Joint |
+| Subsystem Health & Worker Heartbeat Probes (`M7`) | **Implemented and automated-tested** | Live `GET /api/health/dependencies`, `test_phase8b_operations_e2e.py` | Pass | Verified live | Heartbeat indicates worker liveness (`<= 45s`), not completion of a specific report | Himanshu |
+| Windows Non-Destructive Launcher & Clipboard Helper | **Implemented and automated-tested** | `scripts/start_integrated_demo.ps1 -CheckOnly` + live stack reuse | Pass | Tested locally | Requires existing `live-phase7` env or `start_dev_stack.ps1` | Arpit |
+| Binary Photo / Audio Evidence Upload (`Phase H14` P2) | **Deferred** | Scoped out by priority plan | Deferred | — | Structured text & actor confirmation metadata active instead | Deferred |
