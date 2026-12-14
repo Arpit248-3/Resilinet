@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
@@ -27,6 +28,10 @@ from backend.router import errors, router
 from backend.schemas import SOS, Ack, GroupChange, GroupResult, Health, PrivateStatus
 from backend.security import OptionalIdentity, Required, digest
 from backend.throttle import Limiter
+
+class PrototypeHealth(BaseModel, extra="forbid"):
+    status: Literal["ok"]
+
 
 Capability = Annotated[
     str | None,
@@ -86,6 +91,10 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "invalid_request")
         return error(exc.status_code, code, request.state.correlation_id)
 
+    @api.get("/api/v1/health", operation_id="getHealth")
+    def prototype_health() -> PrototypeHealth:
+        return PrototypeHealth(status="ok")
+
     @api.get("/api/health/live")
     async def live() -> dict[str, Literal["alive"]]:
         return {"status": "alive"}
@@ -130,7 +139,11 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         identity: OptionalIdentity,
         request: Request,
         response: Response,
-        secret: Capability = None,
+        secret: class PrototypeHealth(BaseModel, extra="forbid"):
+    status: Literal["ok"]
+
+
+Capability = None,
         client_id: Annotated[UUID | None, Header(alias="X-Client-Id")] = None,
     ) -> Ack:
         """Submit with no account, or as the authenticated reporter. Invalid credentials never downgrade to guest."""
@@ -160,7 +173,11 @@ def create_app(settings: Settings | None = None, probes: Probes | None = None) -
         event_id: UUID,
         identity: OptionalIdentity,
         request: Request,
-        secret: Capability = None,
+        secret: class PrototypeHealth(BaseModel, extra="forbid"):
+    status: Literal["ok"]
+
+
+Capability = None,
         details: bool = False,
     ) -> PrivateStatus:
         validate_capability(request, identity, secret)

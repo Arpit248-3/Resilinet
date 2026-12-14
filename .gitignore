@@ -1,3 +1,70 @@
+
+# Python
+.venv/
+.venv-*/
+venv/
+env/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Node.js
+node_modules/
+dist/
+.vite/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ppk
+.aws/
+.ssh/
+id_ed25519
+id_rsa
+secrets/
+credentials.json
+credentials.*.json
+credentials-*.json
+service-account*.json
+client_secret*.json
+*.postman_environment.json
+
+# Local databases
+*.db
+*.db3
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-shm
+*.db-wal
+*.db3-journal
+*.db3-shm
+*.db3-wal
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Private reference documents
+docs/reference/
+docs/private/
+ResiliNet-Proposal*.pdf
+
+# Operating system
+.DS_Store
+Thumbs.db
+/Microsoft/Windows/PowerShell/ModuleAnalysisCache
+
 __pycache__/
 *.py[cod]
 .venv/
