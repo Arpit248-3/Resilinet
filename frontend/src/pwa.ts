@@ -17,7 +17,13 @@ async function install():Promise<Shell>{
         channel.port1.close()
         resolve(event.data===true)
       }
-      ready.active!.postMessage('check-shell',[channel.port2])
+      if (!ready.active) {
+        clearTimeout(timer)
+        channel.port1.close()
+        resolve(false)
+        return
+      }
+      ready.active.postMessage('check-shell',[channel.port2])
     })
     if(cached) return 'Ready offline'
   } catch { /* Storage rejection must not prevent foreground use. */ }

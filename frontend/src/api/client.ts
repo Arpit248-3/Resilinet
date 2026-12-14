@@ -7,7 +7,24 @@ export const apiBase = (configuredBase ?? '').trim().replace(/\/$/, '')
 type Exercise = typeof import('../fixtures/operations.json')
 type Value<T> = T[keyof T]
 export type Analysis = Value<Exercise['analysis']>
-type Investigation = Value<Exercise['zones']>
+export type ZoneReview = Omit<Value<Exercise['zoneReviews']>, 'expected_reports' | 'anomaly_score'> & {
+  expected_reports: number | null
+  anomaly_score: number | null
+}
+type Investigation = ZoneReview
+export type RoutePathDetail = {
+  route: Route
+  node_ids: string[]
+  weighted_cost: number | null
+  warnings: string[]
+}
+export type RouteReview = {
+  as_of: string
+  primary: RoutePathDetail
+  alternative: RoutePathDetail | null
+  excluded: { road_id: string; reason: string }[]
+}
+export type AllocationSummary = Exercise['allocationSummary']
 
 export function validateRoute(s: Snapshot, from: string, to: string, value: unknown) {
   const route = Route.parse(value)
@@ -99,6 +116,9 @@ export function project(s: Snapshot, fixture?: Exercise) {
     cases,
     active,
     zones,
+    zoneReviews: (fixture?.zoneReviews ?? {}) as Record<string, ZoneReview>,
+    routeReviews: (fixture?.routeReviews ?? {}) as Record<string, RouteReview>,
+    allocationSummary: fixture?.allocationSummary as AllocationSummary | undefined,
     demands,
     routes,
     proof,

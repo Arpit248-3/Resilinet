@@ -5,7 +5,7 @@ import { SiteDetail } from '@/components/Details'
 import { RegionMap } from '@/components/RegionMap'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/sheet'
-import { code, go, words } from '@/lib/utils'
+import { code, go, pct, words } from '@/lib/utils'
 
 type Props = {
   ops: Operations
@@ -17,11 +17,17 @@ type Props = {
 export default function Logistics({ ops, focus, stock, holds, setHolds }: Props) {
   const [open, inspect] = useState('')
   const [review, select] = useState<DemandRow>()
+  const [showAlt, setShowAlt] = useState(true)
   const destination = ops.villages.find((v) => v.id === focus)?.id ?? ops.villages[0]?.id
   const route = ops.routes[destination]
+  const routeReview = destination ? ops.routeReviews[destination] : undefined
+  const altRoute = routeReview?.alternative?.route
   const legs = route?.road_ids.map((id) => ops.roads.find((r) => r.id === id)!)
+  const altLegs = altRoute?.road_ids.map((id) => ops.roads.find((r) => r.id === id)!)
   const key = (row: DemandRow) => row.village_id + row.sku
   const suggestion = (d: DemandRow) => ops.suggestions.find((s) => key(s) === key(d))
+  const outcome = (d: DemandRow) =>
+    ops.allocationSummary?.priority.outcomes.find((o) => o.village_id + o.sku === key(d))
   const amount = review && suggestion(review)?.quantity
   const releasing = review && holds[key(review)]
   const allowed =
@@ -30,6 +36,7 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
     amount <= review.quantity &&
     ops.routes[review.village_id]?.status === 'found' &&
     amount <= (stock.find((i) => i.sku === review.sku)?.available ?? 0)
+  const priorityPlan = ops.allocationSummary?.priority
 
   return (
     <div className="stack">
@@ -79,6 +86,11 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
               <Truck />
               Allocation recommendations
             </h2>
+            {priorityPlan && ops.allocationSummary && (
+              <span className="count">
+                Load {priorityPlan.load_used} / {ops.allocationSummary.capacity}
+              </span>
+            )}
           </div>
           <div className="table-wrap">
             <table>
@@ -94,12 +106,16 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
               <tbody>
                 {ops.demands.map((d) => {
                   const proposed = suggestion(d)?.quantity,
-                    held = holds[key(d)] ?? 0
+                    held = holds[key(d)] ?? 0,
+                    detail = outcome(d)
                   return (
                     <tr key={key(d)}>
                       <td>
                         <b>{ops.name(d.village_id)}</b>
-                        <small>{words(d.sku)}</small>
+                        <small>
+                          {words(d.sku)}
+                          {detail?.critical ? ' · Critical review' : ''}
+                        </small>
                       </td>
                       <td data-label="Requested">{d.quantity}</td>
                       <td data-label="Allocated">{held}</td>
@@ -121,7 +137,18 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
               </tbody>
             </table>
           </div>
-          {!ops.demands.length && <p className="pad muted">Demand data unavailable.</p>}
+          {!ops.demands.length ? (
+            <p className="pad muted">Demand data unavailable.</p>
+          ) : (
+            ops.allocationSummary && (
+              <p className="pad muted">
+                Priority policy fills critical demand first within stock and load budget (water pack{' '}
+                {ops.allocationSummary.unit_loads.water_pack} units, food box{' '}
+                {ops.allocationSummary.unit_loads.food_box} unit). Proposed units require human
+                approval.
+              </p>
+            )
+          )}
         </section>
       </div>
       {destination && (
@@ -136,10 +163,20 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
               ))}
             </select>
           </label>
+          {altRoute && (
+            <Button variant="outline" size="sm" onClick={() => setShowAlt(!showAlt)}>
+              {showAlt ? 'Hide alternative route' : 'Overlay alternative route'}
+            </Button>
+          )}
         </div>
       )}
       <div className="split">
-        <RegionMap ops={ops} destination={destination} onSelect={inspect} />
+        <RegionMap
+          ops={ops}
+          destination={destination}
+          alternativeRoadIds={showAlt ? altRoute?.road_ids : undefined}
+          onSelect={inspect}
+        />
         <section className="panel">
           <div className="panel-head">
             <h2>
@@ -157,16 +194,51 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
             ) : (
               <>
                 <h3>
-                  {[ops.depots[0].name, ...legs.map((r) => ops.name(r.destination_node_id))].join(' → ')}
+                  {[ops.depots[0]?.name ?? 'Depot', ...legs.map((r) => ops.name(r.destination_node_id))].join(' → ')}
                 </h3>
                 <p className="teal">
                   {(route.distance_m! / 1000).toFixed(2)} km · {legs.length} segments
+                  {routeReview?.primary?.weighted_cost != null &&
+                    ` · hazard cost ${routeReview.primary.weighted_cost.toFixed(0)}`}
                 </p>
+                {legs.length > 0 && (
+                  <ul className="segments">
+                    {legs.map((seg) => (
+                      <li key={seg.id}>
+                        <span>
+                          Road {code(seg.id)} · {ops.name(seg.source_node_id)} →{' '}
+                          {ops.name(seg.destination_node_id)}
+                        </span>
+                        <small>
+                          {seg.distance_m} m · {pct(seg.hazard_severity)} hazard
+                        </small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <p className="notice amber">
                   Road condition age unknown. Confirm current access before travel. This suggested route
                   has no safety guarantee.
                 </p>
               </>
+            )}
+            {routeReview && (
+              <div className="stack-tight">
+                <h3>Alternative path</h3>
+                {routeReview.alternative && altLegs ? (
+                  <p>
+                    {[ops.depots[0]?.name ?? 'Depot', ...altLegs.map((r) => ops.name(r.destination_node_id))].join(
+                      ' → ',
+                    )}{' '}
+                    · {(routeReview.alternative.route.distance_m! / 1000).toFixed(2)} km (cost{' '}
+                    {routeReview.alternative.weighted_cost?.toFixed(0)})
+                  </p>
+                ) : (
+                  <small className="muted">
+                    No distinct alternative directed path exists under current road closures.
+                  </small>
+                )}
+              </div>
             )}
             {route && (
               <details>
@@ -178,15 +250,23 @@ export default function Logistics({ ops, focus, stock, holds, setHolds }: Props)
             )}
             <h2>
               <Construction className="amber" />
-              Blocked roads
+              Blocked &amp; excluded roads
             </h2>
-            {ops.closed.map((r) => (
-              <p key={r.id}>
-                <b className="red">{code(r.id)}</b> · {ops.name(r.source_node_id)} →{' '}
-                {ops.name(r.destination_node_id)}
-              </p>
-            ))}
-            {!ops.closed.length && <p>No recorded closures.</p>}
+            {(routeReview?.excluded?.length ? routeReview.excluded : ops.closed.map((r) => ({ road_id: r.id, reason: 'Reported closure' }))).map(
+              (ex) => {
+                const r = ops.roads.find((road) => road.id === ex.road_id)
+                return (
+                  <p key={ex.road_id}>
+                    <b className="red">{code(ex.road_id)}</b> ·{' '}
+                    {r
+                      ? ops.name(r.source_node_id) + ' → ' + ops.name(r.destination_node_id)
+                      : 'Road segment'}{' '}
+                    · <span className="muted">{ex.reason}</span>
+                  </p>
+                )
+              },
+            )}
+            {!ops.closed.length && !routeReview?.excluded?.length && <p>No recorded closures.</p>}
           </div>
         </section>
       </div>

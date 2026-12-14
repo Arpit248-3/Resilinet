@@ -48,6 +48,7 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
     e.preventDefault()
     if (busy||!sync.scope) return
     setSaved('')
+    if (!village) return setError('Choose your location before saving.')
     if (!description.trim()) return setError('Describe what happened before saving.')
     if (text.length > 4000)
       return setError('Shorten the message to fit 4,000 characters including selected details.')
@@ -75,7 +76,7 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
         <span className="source">{demo?'Test server':'Flood exercise'}</span>
       </div>
       <p className="notice amber">
-        {demo?'Fictional reports only. This exercise syncs with a local test server.':'Exercise only. Online reports sync with the configured server.'} Saving or syncing does not dispatch help.
+        {demo?'Fictional reports only. This exercise syncs with a local test server.':'Exercise only. Online reports sync with the configured server.'} Saving on this device does not contact emergency services or use device-to-device mesh radio.
       </p>
       <Connection sync={sync} shell={shell}/>
       {!demo&&<Account sync={sync}/>}
@@ -159,6 +160,9 @@ export function Citizen({sync,shell}:{sync:CitizenSync;shell:string}) {
               placeholder="Leave blank if unsure"
             />
           </label>
+          <small className="muted">
+            Voice notes and photo attachments are planned for a future release after server media contracts are agreed.
+          </small>
           <Button type="submit" variant="destructive" className="sos" disabled={busy || queue.error}>
             <ShieldAlert />
             {busy ? 'Saving…' : 'Save SOS to device'}

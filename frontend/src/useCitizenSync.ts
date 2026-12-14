@@ -23,6 +23,7 @@ export function useCitizenSync(online:boolean){
   const [revision,refresh]=useState(0)
   const previous=useRef(online)
   const inFlight=useRef(false)
+  const renewRef=useRef(false)
   const queue=useQueue(!!scope,scope??exercise)
   const enabled=!demo||loopback(location.hostname)
   const due=queue.items?.reduce((earliest,row)=>Math.min(earliest,dueAt(row)),Infinity)??Infinity
@@ -53,8 +54,11 @@ export function useCitizenSync(online:boolean){
     if(!scope||!enabled)return
     const reconnected=online&&!previous.current
     previous.current=online
-    if(reconnected&&session&&last!=='auth')void attempt('retry')
-    else void attempt('recover')
+    if((reconnected||renewRef.current)&&session&&last!=='auth'){
+      renewRef.current=false
+      setRenew(false)
+      void attempt('retry')
+    }else void attempt('recover')
   },[scope,online,session,enabled,attempt])
 
   useEffect(()=>{
@@ -75,7 +79,8 @@ export function useCitizenSync(online:boolean){
 
   const [renew,setRenew]=useState(false)
   useEffect(()=>{
-    if(renew&&session&&!running){
+    if(renew&&session&&!running&&!inFlight.current){
+      renewRef.current=false
       setRenew(false)
       void attempt('retry')
     }
@@ -90,6 +95,7 @@ export function useCitizenSync(online:boolean){
     setScope(principal)
     setLast('idle')
     setSession(next)
+    renewRef.current=true
     setRenew(true)
   }
   function forget(){

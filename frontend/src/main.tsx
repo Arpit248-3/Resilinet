@@ -140,9 +140,12 @@ function App() {
           <ScreenBoundary screen={current.key}>
             <Suspense
               fallback={
-                <p className="state" role="status">
-                  Loading workspace…
-                </p>
+                <div role="status" aria-label="Loading workspace" className="workspace stack">
+                  <div className="page-head">
+                    <div className="skeleton skeleton-title" />
+                  </div>
+                  <div className="panel pad skeleton skeleton-block" />
+                </div>
               }
             >
               <Console screen={current} focus={focus} />

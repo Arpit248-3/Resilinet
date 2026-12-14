@@ -3,6 +3,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
+  Compass,
   Crosshair,
   Droplets,
   House,
@@ -100,15 +101,22 @@ const layers = {
   roads: 'Road network',
 }
 type Layer = keyof typeof layers
-type Props = { ops: Operations; onSelect: (id: string) => void; destination?: string; large?: boolean }
+type Props = {
+  ops: Operations
+  onSelect: (id: string) => void
+  selectedId?: string
+  destination?: string
+  alternativeRoadIds?: string[]
+  large?: boolean
+}
 
-function marker(Icon: LucideIcon, color: string, label: string) {
+function marker(Icon: LucideIcon, color: string, label: string, selected = false) {
   return L.divIcon({
     className: 'pin-wrap',
     iconSize: [32, 32],
     iconAnchor: [16, 16],
     html: renderToStaticMarkup(
-      <div className={'pin ' + color}>
+      <div className={'pin ' + color + (selected ? ' selected' : '')}>
         <Icon />
         <span>{label}</span>
       </div>,
@@ -123,33 +131,46 @@ function ring(x: number, y: number, r: number) {
   })
 }
 
-export function RegionMap({ ops, onSelect, destination, large }: Props) {
+export function RegionMap({
+  ops,
+  onSelect,
+  selectedId,
+  destination,
+  alternativeRoadIds,
+  large,
+}: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const api = useRef<{ zoom: (n: number) => void; reset: () => void }>(null)
   const callback = useRef(onSelect)
   callback.current = onSelect
   const [expanded, expand] = useState(false)
   const [options, show] = useState(false)
+  const [coordinateMode, setCoordinateMode] = useState(false)
   const [visible, setVisible] = useState({ incidents: true, zones: true, facilities: true, roads: true })
   const title = destination ? 'Route map' : 'Incident map'
+  const useSchematic = demo && !coordinateMode
   useEffect(() => {
     if (!ref.current || !ops.sites.length) return
+    let active = true
     const container = ref.current
     const map = L.map(container, {
       crs: L.CRS.Simple,
       attributionControl: false,
       zoomControl: false,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
       zoomSnap: 0,
       zoomDelta: 0.5,
       scrollWheelZoom: false,
-      maxZoom: 3,
+      maxZoom: 4,
       minZoom: -2,
       maxBoundsViscosity: 1,
     })
     const points = new Map(
       ops.sites.map((site) => [
         site.id,
-        demo
+        useSchematic
           ? latlng(positions[code(site.id)])
           : ([site.location.latitude * 10000, site.location.longitude * 10000] as Point),
       ]),
@@ -159,24 +180,26 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
       [-600, -220],
       [200, 1220],
     ]
-    if (demo) {
+    if (useSchematic) {
       L.imageOverlay(terrain(), background).addTo(map)
       map.setMaxBounds(background)
     }
     function reset() {
+      if (!active || !container.isConnected) return
       map.invalidateSize()
-      if (demo) {
+      if (useSchematic) {
         const scale = Math.min(container.clientHeight / 404, container.clientWidth / 980)
         const zoom = Math.log2(Math.max(0.32, scale))
         map.setMinZoom(zoom)
         map.setView([-200, 500], zoom, { animate: false })
-      } else map.fitBounds(extent, { padding: [48, 48], animate: false })
+      } else map.fitBounds(extent, { padding: [54, 54], animate: false })
     }
     reset()
-    api.current = { zoom: (d) => map.setZoom(map.getZoom() + d), reset }
+    api.current = { zoom: (d) => active && map.setZoom(map.getZoom() + d, { animate: false }), reset }
     const observer = new ResizeObserver(reset)
     observer.observe(container)
     const path = destination ? ops.routes[destination]?.road_ids : undefined
+    const altPath = alternativeRoadIds?.length ? alternativeRoadIds : undefined
     const group = (id: string): [Layer, LucideIcon, string] => {
       const item = ops.active.find((r) => r.village_id === id)
       if (ops.potential_silent_zones.some((z) => z.village_id === id))
@@ -192,7 +215,7 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
     }
     for (const v of ops.villages) {
       const [layer, , color] = group(v.id)
-      if (demo && visible[layer] && ['red', 'purple'].includes(color)) {
+      if (useSchematic && visible[layer] && ['red', 'purple'].includes(color)) {
         const [x, y] = positions[code(v.id)]
         L.polygon(ring(x, y, color === 'red' ? 98 : 88), {
           color: color === 'red' ? '#ff6268' : '#b183ff',
@@ -205,26 +228,34 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
       }
     }
     for (const road of ops.roads) {
-      const active = path?.includes(road.id)
-      if (!visible.roads && !active) continue
+      const isPrimary = path?.includes(road.id)
+      const isAlternative = !isPrimary && altPath?.includes(road.id)
+      if (!visible.roads && !isPrimary && !isAlternative) continue
       const p = [
         points.get(road.source_node_id)!,
-        ...(demo ? bends[code(road.id)].map(latlng) : []),
+        ...(useSchematic ? bends[code(road.id)].map(latlng) : []),
         points.get(road.destination_node_id)!,
       ]
       const text =
-        'Road ' + code(road.id) + ' · ' + road.distance_m + ' m' + (road.blocked ? ' · Blocked' : '')
+        'Road ' +
+        code(road.id) +
+        ' · ' +
+        road.distance_m +
+        ' m · ' +
+        Math.round(road.hazard_severity * 100) +
+        '% hazard' +
+        (road.blocked ? ' · Blocked' : isPrimary ? ' · Primary route' : isAlternative ? ' · Alternative route' : '')
       L.polyline(p, {
         color: '#091725',
-        weight: active ? 8 : 5,
+        weight: isPrimary ? 8 : isAlternative ? 7 : 5,
         opacity: 0.85,
         interactive: false,
       }).addTo(map)
       L.polyline(p, {
-        color: road.blocked ? '#ff7875' : active ? '#32f9d7' : '#a3b8c7',
-        weight: active ? 5 : road.blocked ? 3 : 2,
-        dashArray: road.blocked ? '6 7' : undefined,
-        opacity: active || road.blocked ? 1 : 0.85,
+        color: road.blocked ? '#ff7875' : isPrimary ? '#32f9d7' : isAlternative ? '#77baff' : '#a3b8c7',
+        weight: isPrimary ? 5 : isAlternative ? 4 : road.blocked ? 3 : 2,
+        dashArray: road.blocked ? '6 7' : isAlternative ? '8 6' : undefined,
+        opacity: isPrimary || isAlternative || road.blocked ? 1 : 0.85,
       })
         .addTo(map)
         .bindTooltip(text)
@@ -244,8 +275,16 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
     for (const site of ops.sites) {
       const [layer, Icon, color] = group(site.id)
       if (!visible[layer]) continue
+      const isUnreachableDest =
+        destination === site.id && ops.routes[destination]?.status === 'unreachable'
+      const pinColor = isUnreachableDest ? 'red' : color
       const pin = L.marker(points.get(site.id)!, {
-        icon: marker(Icon, color, site.name),
+        icon: marker(
+          Icon,
+          pinColor,
+          site.name + (isUnreachableDest ? ' (Unreachable)' : ''),
+          selectedId === site.id || destination === site.id,
+        ),
         title: site.name,
         riseOnHover: true,
         alt: site.name,
@@ -262,11 +301,12 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
       })
     }
     return () => {
+      active = false
       observer.disconnect()
       map.remove()
       api.current = null
     }
-  }, [ops, visible, destination])
+  }, [ops, visible, destination, alternativeRoadIds, selectedId, useSchematic])
 
   return (
     <section className={'panel map-panel ' + (large ? 'full' : '')}>
@@ -275,8 +315,24 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
           <MapIcon />
           {title}
         </h2>
-        <div className="flex gap-2 items-center">
-          <small>{demo ? 'Schematic' : 'Coordinates'} · Offline map</small>
+        <div className="flex gap-2 items-center flex-wrap">
+          <small>
+            {useSchematic
+              ? 'Synthetic schematic · Not for navigation'
+              : 'Fixture coordinate plot · No remote tiles'}
+          </small>
+          {demo && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={coordinateMode ? 'Switch to schematic view' : 'Switch to coordinate plot'}
+              aria-pressed={coordinateMode}
+              onClick={() => setCoordinateMode(!coordinateMode)}
+            >
+              <Compass />
+              <span>{coordinateMode ? 'Schematic' : 'Coords'}</span>
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -355,6 +411,12 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
             Route
           </span>
         )}
+        {alternativeRoadIds && alternativeRoadIds.length > 0 && (
+          <span>
+            <i className="line blue" />
+            Alternative
+          </span>
+        )}
       </div>
       {expanded && (
         <Sheet title="Map explorer" wide close={() => expand(false)}>
@@ -362,6 +424,7 @@ export function RegionMap({ ops, onSelect, destination, large }: Props) {
             large
             ops={ops}
             destination={destination}
+            alternativeRoadIds={alternativeRoadIds}
             onSelect={(id) => {
               expand(false)
               onSelect(id)

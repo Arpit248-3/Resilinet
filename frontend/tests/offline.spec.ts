@@ -222,3 +222,27 @@ test('a timeout retains the event and overlapping tabs do not double-send',async
   expect(calls).toEqual([calls[0],calls[0]])
   expect((await entries(page))[0].attempts).toBe(2)
 })
+
+test('multiple offline SOS reports keep unique UUIDs across offline reload and cache all routes',async({page,context})=>{
+  await page.goto(citizen)
+  await expect(page.getByText('Ready offline')).toBeVisible()
+  await context.setOffline(true)
+  await report(page,'First offline message')
+  await report(page,'Second offline message')
+  await report(page,'Third offline message')
+  const saved=await entries(page)
+  expect(saved).toHaveLength(3)
+  const ids=saved.map(r=>r.event_id)
+  expect(new Set(ids).size).toBe(3)
+  await page.reload()
+  await expect(page.getByText('Ready offline')).toBeVisible()
+  await expect(summary(page)).toHaveCount(3)
+  expect((await entries(page)).map(r=>r.event_id)).toEqual(ids)
+  for(const [slug,heading] of [['command','Command center'],['intelligence','Intelligence center'],['logistics','Resources & logistics'],['verification','Relief verification'],['citizen','Report an emergency']]){
+    await page.goto('/#'+slug)
+    await expect(page.getByRole('heading',{level:1})).toHaveText(heading)
+  }
+  await context.setOffline(false)
+  await expect(page.getByText(/3 received/)).toBeVisible()
+  expect((await entries(page)).map(r=>r.event_id)).toEqual(ids)
+})

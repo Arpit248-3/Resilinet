@@ -821,6 +821,9 @@ td small {
     justify-content: space-between;
     flex: 1;
   }
+  .metrics a:last-child small {
+    display: none;
+  }
   .metrics a:last-child strong {
     font-size: 16px;
   }

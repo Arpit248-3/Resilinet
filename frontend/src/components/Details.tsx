@@ -45,7 +45,11 @@ export function IncidentDetail({ item }: { item: Case }) {
       {item.detail?.evidence?.contradictory && (
         <p className="notice amber">Conflicting observations. Review the sources before acting.</p>
       )}
-      {item.detail && <p>{item.detail.priority.recommended_action}</p>}
+      {item.detail && (
+        <p className={item.emergency ? 'notice red' : undefined}>
+          {item.detail.priority.recommended_action}
+        </p>
+      )}
     </div>
   )
 }
@@ -55,13 +59,19 @@ export function SiteDetail({ ops, id, close }: { ops: Operations; id: string; cl
   const shelter = ops.shelters.find((v) => v.id === id)
   const reports = ops.cases.filter((r) => r.village_id === id)
   const zone = ops.potential_silent_zones.find((z) => z.village_id === id)
+  const route = ops.routes[id]
   return (
     <Sheet title={site.name} close={close}>
       <div className="pad stack">
-        <p className="inline-meta">
-          <MapPin />
-          {site.location.latitude.toFixed(4)}° · {site.location.longitude.toFixed(4)}°
-        </p>
+        <div className="stack-tight">
+          <p className="inline-meta">
+            <MapPin />
+            {site.location.latitude.toFixed(4)}° N · {site.location.longitude.toFixed(4)}° E
+          </p>
+          <small className="muted">
+            Original fixture coordinates preserved. Schematic map positions are illustrative only.
+          </small>
+        </div>
         {reports.map((item) => (
           <section className="stack" key={item.id}>
             <IncidentDetail item={item} />
@@ -78,6 +88,16 @@ export function SiteDetail({ ops, id, close }: { ops: Operations; id: string; cl
             <dd>{pct(village.hazard_severity)}</dd>
             <dt>Estimated connectivity</dt>
             <dd>{pct(village.connectivity_estimate)}</dd>
+            {route && (
+              <>
+                <dt>Access from depot</dt>
+                <dd className={route.status === 'unreachable' ? 'red' : 'teal'}>
+                  {route.status === 'unreachable'
+                    ? 'Unreachable'
+                    : (route.distance_m! / 1000).toFixed(2) + ' km · ' + route.road_ids.length + ' legs'}
+                </dd>
+              </>
+            )}
           </dl>
         )}
         {zone && (

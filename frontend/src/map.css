@@ -37,6 +37,9 @@
   border: 2px solid white;
   box-shadow: 0 4px 10px #04091580;
 }
+.pin.selected {
+  box-shadow: 0 0 0 4px #43dfc6, 0 6px 14px #040915aa;
+}
 .pin.red {
   background: #e83a4e;
   outline: 6px solid #ff5f6c45;
@@ -152,6 +155,10 @@
 .line.teal {
   border-top-style: solid;
 }
+.line.blue {
+  border-top-color: var(--blue);
+  border-top-style: dashed;
+}
 .full.map-panel {
   height: calc(100% - 60px);
   border: none;
@@ -170,12 +177,13 @@
 }
 @media (max-width: 700px) {
   .map-panel .panel-head {
-    gap: 4px;
+    gap: 6px 8px;
     flex-wrap: wrap;
     padding-inline: 12px;
   }
   .map-panel .panel-head small {
-    font-size: 10px;
+    font-size: 10.5px;
+    margin-right: 4px;
   }
   .map-panel .panel-head .btn {
     width: 29px;

@@ -75,9 +75,20 @@ export default function Console({
     )
   if (!ops)
     return (
-      <p role="status" className="state">
-        Loading incident snapshot…
-      </p>
+      <div role="status" aria-label="Loading incident snapshot" className="workspace stack">
+        <div className="page-head">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-chip" />
+        </div>
+        <div className="panel pad stack">
+          <div className="skeleton skeleton-line wide" />
+          <div className="skeleton skeleton-line" />
+        </div>
+        <div className="split">
+          <div className="panel pad skeleton skeleton-block" />
+          <div className="panel pad skeleton skeleton-block" />
+        </div>
+      </div>
     )
   const stock = ops.inventory.map((i) => ({
     ...i,
@@ -127,9 +138,13 @@ export default function Console({
       </div>
       <Suspense
         fallback={
-          <p role="status" className="state">
-            Opening {screen.label}…
-          </p>
+          <div role="status" aria-label={'Opening ' + screen.label} className="stack">
+            <div className="panel pad stack">
+              <div className="skeleton skeleton-line wide" />
+              <div className="skeleton skeleton-line" />
+            </div>
+            <div className="panel pad skeleton skeleton-block" />
+          </div>
         }
       >
         {screen.key === 'command' && (

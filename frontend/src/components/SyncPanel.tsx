@@ -100,17 +100,18 @@ function RecordRow({row,readable}:{row:Entry;readable:boolean}){
       <b className={received?'teal':'amber'}>{label(row)}</b>
     </summary>
     <div className="stack">
-      <small>Saved locally · {day(row.queued_at)} · {clock(row.queued_at)} UTC · {row.attempts} attempts</small>
+      <small>Saved on this device · {day(row.queued_at)} · {clock(row.queued_at)} UTC · {row.attempts} sync attempts</small>
       {readable&&<blockquote className="whitespace-pre-wrap">{row.event.payload.text}</blockquote>}
       {row.local_only && <>
         <p>This earlier demo report was saved for this device only. Only send fictional data.</p>
         <Button variant="outline" onClick={()=>void includeLegacy(row.event_id).catch(()=>setError(true))}>Enable test sync for this report</Button>
         {error&&<p role="alert">Could not update local storage.</p>}
       </>}
+      {row.state==='queued'&&!row.local_only&&!row.error_code&&<p className="muted">Stored safely on this device — waiting for a connection to send.</p>}
       {row.committed_at&&<p>{demo?'Test server':'Server'} receipt · {row.receipt==='replayed'?'Original commit confirmed':'Committed'} · {row.committed_at}</p>}
       {row.state==='needs_review'&&<p className="amber">Awaiting review · No automatic retries.</p>}
       {row.error_code&&row.state!=='sending'&&<p>{failure[row.error_code]}</p>}
-      {row.next_attempt_at&&<p>Next attempt when online · {new Date(row.next_attempt_at).toLocaleTimeString()} or later</p>}
+      {row.next_attempt_at&&<p>Next automatic retry when online · {new Date(row.next_attempt_at).toLocaleTimeString()} or later</p>}
       <small>Report ID · {row.event_id}</small>
     </div>
   </details>
@@ -129,6 +130,9 @@ export function Requests({sync}:{sync:CitizenSync}){
       {queue.error?'Storage unavailable. Enable browser storage and reload.':
        !queue.items?'Reading local queue…':!queue.items.length?'No requests saved on this device.':
        queue.pending+' pending · '+queue.items.filter(r=>r.state==='needs_review').length+' awaiting review · '+queue.items.filter(r=>r.state==='acknowledged').length+' received'}
+    </p>
+    <p className="pad muted">
+      Local browser storage is not encrypted by ResiliNet and can be cleared by the browser. Do not submit private personal data on shared devices.
     </p>
     {queue.items?.map(row=><RecordRow key={row.event_id} row={row} readable={!!sync.session}/>)}
   </section>
