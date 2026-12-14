@@ -49,7 +49,8 @@ test('shared mixed fixture maps out-of-order acknowledgements by id only',()=>{
 
 test('offline browser restart',async({},info)=>{
   const profile=info.outputPath('p')
-  const url='http://127.0.0.1:4173/#citizen'
+  const port=Number(process.env.PLAYWRIGHT_PORT||4173)
+  const url=`http://127.0.0.1:${port}/#citizen`
   let context=await chromium.launchPersistentContext(profile,{headless:true})
   try{
     let page=await context.newPage()
@@ -247,10 +248,11 @@ test('multiple offline SOS reports keep unique UUIDs across offline reload and c
   expect((await entries(page)).map(r=>r.event_id)).toEqual(ids)
 })
 
-test('consented offline GPS capture persists across reload and plots on WGS84 geographic map',async({page,context})=>{
+test('consented offline GPS capture persists across reload and plots on WGS84 geographic map',async({page,context,baseURL})=>{
   const external:string[]=[]
+  const origin=(baseURL??'http://127.0.0.1:4173').replace(/\/$/,'')+'/'
   page.on('request',r=>{
-    if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:4173/'))external.push(r.url())
+    if(/^https?:/.test(r.url())&&!r.url().startsWith(origin))external.push(r.url())
   })
   await context.grantPermissions(['geolocation'])
   await context.setGeolocation({latitude:12.9125,longitude:77.5231,accuracy:18})

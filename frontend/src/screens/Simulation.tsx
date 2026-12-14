@@ -286,6 +286,7 @@ export default function Simulation({ ops }: { ops: Operations }) {
                 </div>
                 <small>{activeScenario.summary}</small>
                 <small className="muted">
+                  Recorded Python FloodSimulation &amp; Phase3Engine export (not live-recomputed) ·
                   Snapshot SHA-256: {activeScenario.snapshot_sha256.slice(0, 16)}… · Capacity budget:{' '}
                   {activeScenario.capacity}
                 </small>

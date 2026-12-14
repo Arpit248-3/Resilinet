@@ -1,19 +1,27 @@
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, FlaskConical, Menu, Smartphone, WifiOff } from 'lucide-react'
+import {
+  ArrowLeft,
+  FlaskConical,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Smartphone,
+  WifiOff,
+} from 'lucide-react'
 import '@fontsource-variable/inter/wght.css'
 import './styles.css'
 import { Sheet } from './components/ui/sheet'
 import { Button } from './components/ui/button'
 import { demo } from './api/client'
-import { useShell } from './pwa'
+import { useAppUpdate, useShell } from './pwa'
 import { useCitizenSync } from './useCitizenSync'
 import { Citizen } from './screens/Citizen'
-import { navigation } from './navigation'
-
+import { navigation, opsNavigation, resolveOpsSection } from './navigation'
 import type { OpsSession } from './screens/Operations'
-import {disaster,exerciseMode} from './api/operational'
-const Operations=lazy(()=>import('./screens/Operations'))
+import { disaster, exerciseMode } from './api/operational'
+
+const Operations = lazy(() => import('./screens/Operations'))
 const Console = lazy(() => import('./Console'))
 
 // Keep navigation and the local form reachable if a lazy chunk cannot load.
@@ -44,15 +52,25 @@ type InstallPromptEvent = Event & {
 function App() {
   const [hash, setHash] = useState(location.hash)
   const [menu, setMenu] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
   const [opsSession, setOpsSession] = useState<OpsSession | undefined>()
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null)
   const [screen, focus] = hash.slice(1).split('/')
   const field = screen === 'citizen'
-  const ops=!!disaster&&(!screen||screen==='operations')
-  const shell=useShell()
-  const sync=useCitizenSync(online)
+  const opsSection = disaster ? resolveOpsSection(screen) : null
+  const ops = !!disaster && !field && opsSection !== 'simulation'
+  const shell = useShell()
+  const { updateReady, applyUpdate } = useAppUpdate(online && !field && !opsSession)
+  const sync = useCitizenSync(online)
   const current = navigation.find((n) => n.key === screen) ?? navigation[0]
+  const activeOpsNav =
+    opsNavigation.find((n) => n.key === (opsSection === 'operations' ? 'overview' : opsSection)) ??
+    opsNavigation[0]
+  const visibleOpsLinks = opsNavigation.filter(
+    (item) => opsSession?.role !== 'volunteer' || item.volunteerVisible,
+  )
+
   useEffect(() => {
     const navigate = () => {
       setHash(location.hash)
@@ -78,11 +96,14 @@ function App() {
       window.removeEventListener('appinstalled', onInstalled)
     }
   }, [])
+
   useEffect(() => {
-    document.title = 'ResiliNet · ' + (field ? 'Citizen SOS' : ops?'Operations':current.label)
+    document.title =
+      'ResiliNet · ' + (field ? 'Citizen SOS' : disaster ? activeOpsNav.title : current.label)
     document.getElementById('main')?.focus({ preventScroll: true })
-  }, [field, current, focus])
-  const links = (
+  }, [field, activeOpsNav.title, current.label, focus])
+
+  const fallbackLinks = (
     <nav aria-label="Workspace" onClick={() => setMenu(false)}>
       {navigation.map(({ key, icon: Icon, label }) => (
         <a key={key} href={'#' + key} aria-current={current.key === key ? 'page' : undefined}>
@@ -92,6 +113,81 @@ function App() {
       ))}
     </nav>
   )
+
+  const renderSidebarLinks = (compactIcons: boolean) => (
+    <nav aria-label="Operations navigation" onClick={() => setMenu(false)}>
+      {(['command', 'delivery'] as const).map((group) => {
+        const items = visibleOpsLinks.filter((i) => i.group === group)
+        if (items.length === 0) return null
+        return (
+          <div className="cmd-nav-group" key={group}>
+            {!compactIcons && (
+              <span className="cmd-nav-label">{group === 'command' ? 'Command' : 'Delivery & Lab'}</span>
+            )}
+            {items.map(({ key, icon: Icon, label }) => {
+              const isCurrent =
+                key === 'overview'
+                  ? opsSection === 'overview' || opsSection === 'operations'
+                  : opsSection === key
+              return (
+                <a
+                  key={key}
+                  href={'#' + key}
+                  title={compactIcons ? label : undefined}
+                  aria-current={isCurrent ? 'page' : undefined}
+                >
+                  <Icon />
+                  {!compactIcons && <span>{label}</span>}
+                </a>
+              )
+            })}
+          </div>
+        )
+      })}
+    </nav>
+  )
+
+  const mainContent = field ? (
+    <Citizen
+      sync={sync}
+      shell={shell}
+      canInstall={!!installEvent}
+      onInstall={async () => {
+        if (!installEvent) return
+        await installEvent.prompt()
+        await installEvent.userChoice
+        setInstallEvent(null)
+      }}
+    />
+  ) : (
+    <ScreenBoundary screen={ops ? 'connected-ops' : current.key}>
+      <Suspense
+        fallback={
+          <div role="status" aria-label="Loading workspace" className="workspace stack">
+            <div className="page-head">
+              <div className="skeleton skeleton-title" />
+            </div>
+            <div className="panel pad skeleton skeleton-block" />
+          </div>
+        }
+      >
+        {ops ? (
+          <Operations
+            online={online}
+            section={opsSection ?? 'operations'}
+            onNavigate={(targetHash) => {
+              location.hash = targetHash
+            }}
+            session={opsSession}
+            onSessionChange={setOpsSession}
+          />
+        ) : (
+          <Console screen={current} focus={focus} rawScreen={screen} />
+        )}
+      </Suspense>
+    </ScreenBoundary>
+  )
+
   return (
     <>
       <a
@@ -117,26 +213,58 @@ function App() {
               <Menu />
             </Button>
           )}
-          <a className="brand" href={disaster?'#operations':'#command'}>
+          {disaster && !field && (
+            <Button
+              className="sidebar-toggle"
+              variant="ghost"
+              size="icon"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? 'Expand sidebar navigation' : 'Collapse sidebar navigation'}
+              onClick={() => setCollapsed((v) => !v)}
+            >
+              {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            </Button>
+          )}
+          <a className="brand" href={disaster ? '#operations' : '#command'}>
             <img alt="" src="/mark.svg" />
             Resili<span>Net</span>
           </a>
           {field ? (
-            <a href={disaster?'#operations':'#command'} className="back">
+            <a href={disaster ? '#operations' : '#command'} className="back">
               <ArrowLeft />
               Command center
             </a>
           ) : (
             <>
-              {disaster?<nav aria-label="Workspace"><a href="#operations">Operations</a><a href="#simulation">Simulation</a></nav>:links}
+              {disaster ? (
+                <div className="top-env">
+                  <span className="source">
+                    {exerciseMode ? 'Synthetic flood drill' : 'Active server operation'}
+                  </span>
+                  {opsSession && (
+                    <span className="badge teal">
+                      {opsSession.role === 'coordinator' ? 'Coordinator' : 'Responder'}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                fallbackLinks
+              )}
               <div className="top-right">
+                {updateReady && (
+                  <Button type="button" size="sm" variant="outline" onClick={applyUpdate}>
+                    Reload updated UI
+                  </Button>
+                )}
                 <a className="field-link" href="#citizen">
-                    <Smartphone />
-                    Citizen SOS
-                  </a>
-                {!disaster&&<span className="role" aria-label="Coordinator view" title="Coordinator view">
-                  CO
-                </span>}
+                  <Smartphone />
+                  Citizen SOS
+                </a>
+                {!disaster && (
+                  <span className="role" aria-label="Coordinator view" title="Coordinator view">
+                    CO
+                  </span>
+                )}
               </div>
             </>
           )}
@@ -145,55 +273,58 @@ function App() {
       {!online && (
         <div role="status" className="offline">
           <WifiOff /> Offline ·{' '}
-          {field?'You can save reports on a prepared device. Sync waits for a connection.':'Server data may be outdated. Reconnect and refresh.'}
+          {field
+            ? 'You can save reports on a prepared device. Sync waits for a connection.'
+            : 'Server data may be outdated. Reconnect and refresh.'}
         </div>
       )}
       {menu && (
         <Sheet title="Workspace" close={() => setMenu(false)}>
-          {disaster?<nav><a href="#operations">Operations</a><a href="#simulation">Simulation</a><a href="#citizen">Citizen SOS</a></nav>:links}
+          {disaster ? (
+            <>
+              {renderSidebarLinks(false)}
+              <nav aria-label="Field access" onClick={() => setMenu(false)}>
+                <a href="#citizen">
+                  <Smartphone />
+                  <span>Citizen SOS</span>
+                </a>
+              </nav>
+            </>
+          ) : (
+            fallbackLinks
+          )}
         </Sheet>
       )}
-      <main id="main" tabIndex={-1}>
-        {field ? (
-          <Citizen
-            sync={sync}
-            shell={shell}
-            canInstall={!!installEvent}
-            onInstall={async () => {
-              if (!installEvent) return
-              await installEvent.prompt()
-              await installEvent.userChoice
-              setInstallEvent(null)
-            }}
-          />
-        ) : (
-          <ScreenBoundary screen={ops?'operations':current.key}>
-            <Suspense
-              fallback={
-                <div role="status" aria-label="Loading workspace" className="workspace stack">
-                  <div className="page-head">
-                    <div className="skeleton skeleton-title" />
-                  </div>
-                  <div className="panel pad skeleton skeleton-block" />
-                </div>
-              }
-            >
-              {ops ? (
-                <Operations online={online} session={opsSession} onSessionChange={setOpsSession} />
-              ) : (
-                <Console screen={current} focus={focus} rawScreen={screen} />
-              )}
-            </Suspense>
-          </ScreenBoundary>
-        )}
-      </main>
+      {disaster && !field ? (
+        <div className={`cmd-layout${collapsed ? ' cmd-collapsed' : ''}`}>
+          <aside className={`cmd-sidebar${collapsed ? ' collapsed' : ''}`}>
+            {renderSidebarLinks(collapsed)}
+          </aside>
+          <main id="main" tabIndex={-1} className="cmd-main">
+            {mainContent}
+          </main>
+        </div>
+      ) : (
+        <main id="main" tabIndex={-1}>
+          {mainContent}
+        </main>
+      )}
       <footer>
         <FlaskConical />
-        {disaster&&(field||ops)?(exerciseMode?'Synthetic drill · Persisted exercise records':'Operation · Server records'):demo ? 'Synthetic flood exercise · Local test server' : field?'Citizen API · Flood exercise':'Snapshot API · Read only'}
+        {disaster && (field || ops)
+          ? exerciseMode
+            ? 'Synthetic drill · Persisted exercise records · UI v0.4.0 (Phase 8B)'
+            : 'Operation · Server records · UI v0.4.0 (Phase 8B)'
+          : demo
+            ? 'Synthetic flood exercise · Local test server · UI v0.4.0 (Phase 8B)'
+            : field
+              ? 'Citizen API · Flood exercise · UI v0.4.0'
+              : 'Snapshot API · Read only · UI v0.4.0'}
       </footer>
     </>
   )
 }
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

@@ -3,7 +3,18 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import '@/map.css'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Compass, House, MapPin, RadioTower, Scan, TriangleAlert, Warehouse, type LucideIcon } from 'lucide-react'
+import {
+  Compass,
+  House,
+  MapPin,
+  Minus,
+  Plus,
+  RadioTower,
+  Scan,
+  TriangleAlert,
+  Warehouse,
+  type LucideIcon,
+} from 'lucide-react'
 import { OSM_ATTRIBUTION, SOUTH_CORRIDOR_SEGMENTS } from './corridor'
 import { Button } from './ui/button'
 
@@ -57,13 +68,13 @@ const SCHEMATIC_X: Record<string, [number, number]> = {
   Willow: [760, 230],
 }
 
-function makePin(Icon: LucideIcon, tone: string, label: string) {
+function makePin(Icon: LucideIcon, tone: string, label: string, active: boolean) {
   return L.divIcon({
     className: 'pin-wrap',
     iconSize: [32, 32],
     iconAnchor: [16, 16],
     html: renderToStaticMarkup(
-      <div className={`pin ${tone}`}>
+      <div className={`pin ${tone}${active ? ' pin-selected' : ''}`}>
         <Icon />
         <span>{label}</span>
       </div>,
@@ -79,19 +90,36 @@ function nodeAppearance(kind: string, silentCandidate: boolean): [LucideIcon, st
   return [MapPin, 'slate']
 }
 
-function edgeStyle(roadId: string, hazards: LiveHazard[], activeRoads: Set<string>, routeFeasible: boolean) {
+function edgeStyle(
+  roadId: string,
+  hazards: LiveHazard[],
+  activeRoads: Set<string>,
+  routeFeasible: boolean,
+) {
   const activeHazards = hazards.filter((h) => h.road_id === roadId && h.operational_state !== 'cleared')
   const blocked = activeHazards.some((h) =>
-    ['confirmed_blocked', 'confirmed_restricted', 'temporarily_restricted'].includes(h.operational_state),
+    ['confirmed_blocked', 'confirmed_restricted', 'temporarily_restricted'].includes(
+      h.operational_state,
+    ),
   )
   if (blocked) {
-    return { color: '#ef4444', weight: 4, dashArray: '7 5', label: activeHazards[0]?.operational_state ?? 'blocked' }
+    return {
+      color: '#ff7680',
+      weight: 4,
+      dashArray: '7 5',
+      label: activeHazards[0]?.operational_state ?? 'blocked',
+    }
   }
   if (activeHazards.length > 0) {
-    return { color: '#f59e0b', weight: 3.5, dashArray: '5 5', label: activeHazards[0].operational_state }
+    return {
+      color: '#ffc065',
+      weight: 3.5,
+      dashArray: '5 5',
+      label: activeHazards[0].operational_state,
+    }
   }
   if (routeFeasible && activeRoads.has(roadId)) {
-    return { color: '#14b8a6', weight: 5, dashArray: undefined, label: 'Calculated route' }
+    return { color: '#43dfc6', weight: 5, dashArray: undefined, label: 'Calculated route' }
   }
   return { color: '#4f6d8a', weight: 2.5, dashArray: undefined, label: 'Passable road edge' }
 }
@@ -104,6 +132,9 @@ export function OperationsMap({
   route,
   simulationMode,
   online,
+  compact = false,
+  highlightZoneId,
+  onSelectZone,
 }: {
   nodes: LiveGraphNode[]
   edges: LiveGraphEdge[]
@@ -112,8 +143,12 @@ export function OperationsMap({
   route?: LiveRoute
   simulationMode: boolean
   online: boolean
+  compact?: boolean
+  highlightZoneId?: string | null
+  onSelectZone?: (zoneId: string) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<L.Map | null>(null)
   const fitRef = useRef<() => void>(() => {})
   const geoNodes = useMemo(
     () =>
@@ -129,6 +164,7 @@ export function OperationsMap({
   const hasGeo = geoNodes.length === nodes.length && nodes.length > 0
   const [schematic, setSchematic] = useState(false)
   const [osmTiles, setOsmTiles] = useState(false)
+  const [selectedNodeId, setSelectedNodeId] = useState<string>('')
 
   useEffect(() => {
     const el = containerRef.current
@@ -144,6 +180,7 @@ export function OperationsMap({
       minZoom: useSimple ? -1 : 10,
       maxZoom: useSimple ? 3 : 18,
     })
+    mapRef.current = map
 
     const coordById = new Map<string, [number, number]>()
     nodes.forEach((n, idx) => {
@@ -189,7 +226,9 @@ export function OperationsMap({
         opacity: 0.92,
       })
         .addTo(map)
-        .bindTooltip(`${edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')}`)
+        .bindTooltip(
+          `${edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')}`,
+        )
     }
 
     const zoneById = new Map(zones.map((z) => [z.zone_id, z]))
@@ -199,15 +238,22 @@ export function OperationsMap({
       const z = node.zone_id ? zoneById.get(node.zone_id) : undefined
       const silentCandidate = Boolean(z?.outreach_candidate)
       const [Icon, tone] = nodeAppearance(node.kind, silentCandidate)
+      const active =
+        selectedNodeId === node.node_id ||
+        (Boolean(highlightZoneId) && node.zone_id === highlightZoneId)
       const coordLabel =
         node.latitude !== null && node.longitude !== null
           ? `${node.latitude.toFixed(4)}°N, ${node.longitude.toFixed(4)}°E`
           : 'Unmapped coordinates'
-      L.marker(pt, { icon: makePin(Icon, tone, node.name) })
+      const marker = L.marker(pt, { icon: makePin(Icon, tone, node.name, active) })
         .addTo(map)
         .bindTooltip(
           `${node.name} (${node.kind}) · ${coordLabel}${z ? ` · Zone ${z.name} (${z.estimated_risk ?? 'unassessed'})` : ''}`,
         )
+      marker.on('click', () => {
+        setSelectedNodeId(node.node_id)
+        if (node.zone_id && onSelectZone) onSelectZone(node.zone_id)
+      })
     }
 
     const fit = () => {
@@ -215,16 +261,45 @@ export function OperationsMap({
       map.invalidateSize()
       const pts = [...coordById.values()]
       if (pts.length > 0) {
-        map.fitBounds(L.latLngBounds(pts), { padding: [46, 46], animate: false })
+        map.fitBounds(L.latLngBounds(pts), { padding: [42, 42], animate: false })
       }
     }
     fitRef.current = fit
     fit()
 
     return () => {
+      mapRef.current = null
       map.remove()
     }
-  }, [edges, hazards, hasGeo, nodes, online, osmTiles, route?.road_ids, route?.status, schematic, zones])
+  }, [
+    edges,
+    hazards,
+    hasGeo,
+    highlightZoneId,
+    nodes,
+    onSelectZone,
+    online,
+    osmTiles,
+    route?.road_ids,
+    route?.status,
+    schematic,
+    selectedNodeId,
+    zones,
+  ])
+
+  const selectedNode =
+    nodes.find((n) => n.node_id === selectedNodeId) ??
+    (highlightZoneId ? nodes.find((n) => n.zone_id === highlightZoneId) : undefined) ??
+    nodes[0]
+  const selectedZone = selectedNode?.zone_id
+    ? zones.find((z) => z.zone_id === selectedNode.zone_id)
+    : undefined
+  const connectedEdges = selectedNode
+    ? edges.filter(
+        (e) =>
+          e.source_node_id === selectedNode.node_id || e.destination_node_id === selectedNode.node_id,
+      )
+    : []
 
   if (nodes.length === 0) {
     return (
@@ -238,7 +313,7 @@ export function OperationsMap({
   }
 
   return (
-    <section className="panel pad stack">
+    <section className="panel pad stack-tight">
       <div className="between flex-wrap gap-2">
         <div>
           <h2>
@@ -246,12 +321,12 @@ export function OperationsMap({
           </h2>
           <small className="muted">
             {schematic
-              ? 'Schematic topology view · Coordinates preserved in tooltips'
+              ? 'Schematic topology view · Coordinates preserved in details'
               : `WGS84 geographic graph · ${OSM_ATTRIBUTION}`}{' '}
             ·{' '}
             {route?.map_tiles_status === 'cached_snapshot'
               ? 'Cached tile snapshot'
-              : 'Offline vector overlay (live responder GPS telemetry pending v0.2)'}
+              : 'Offline vector overlay · Responder GPS awaits v0.2'}
           </small>
         </div>
         <div className="ops-actions">
@@ -276,26 +351,89 @@ export function OperationsMap({
               OSM street tiles {!online && '(offline)'}
             </label>
           )}
-          <Button type="button" size="sm" variant="outline" onClick={() => fitRef.current()}>
-            <Scan /> Fit view
-          </Button>
+          <div className="ops-zoom-group" role="group" aria-label="Map zoom controls">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label="Zoom in map"
+              onClick={() => mapRef.current?.zoomIn()}
+            >
+              <Plus />
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label="Zoom out map"
+              onClick={() => mapRef.current?.zoomOut()}
+            >
+              <Minus />
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => fitRef.current()}>
+              <Scan /> Fit view
+            </Button>
+          </div>
         </div>
       </div>
 
-      <div ref={containerRef} className="ops-map" aria-label="Operational road and hazard map" />
+      <div
+        ref={containerRef}
+        className={`ops-map${compact ? ' ops-map-compact' : ''}`}
+        aria-label="Operational road and hazard map"
+      />
+
+      {selectedNode && (
+        <div className="ops-map-inspector">
+          <div className="between flex-wrap gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <strong>{selectedNode.name}</strong>
+              <span className="ops-tag">{selectedNode.kind}</span>
+              {selectedZone && (
+                <span className={`ops-tag ${selectedZone.outreach_candidate ? 'purple' : 'teal'}`}>
+                  {selectedZone.name} ·{' '}
+                  {selectedZone.outreach_candidate
+                    ? 'Silent-zone alert'
+                    : selectedZone.estimated_risk ?? 'unassessed'}
+                </span>
+              )}
+            </div>
+            <small className="muted">
+              {selectedNode.latitude !== null && selectedNode.longitude !== null
+                ? `${selectedNode.latitude.toFixed(4)}° N, ${selectedNode.longitude.toFixed(4)}° E`
+                : 'Unmapped WGS84 coordinates'}
+            </small>
+          </div>
+          {connectedEdges.length > 0 && (
+            <small className="muted">
+              Connected roads:{' '}
+              {connectedEdges
+                .map((edge) => {
+                  const roadHazard = hazards.find(
+                    (h) => h.road_id === edge.road_id && h.operational_state !== 'cleared',
+                  )
+                  return `${edge.road_id.slice(0, 8)} (${edge.distance_m} m${
+                    roadHazard ? ` · ${roadHazard.operational_state.replaceAll('_', ' ')}` : ''
+                  })`
+                })
+                .join(' · ')}
+            </small>
+          )}
+        </div>
+      )}
 
       <div className="ops-legend">
         <span>
-          <i className="ops-swatch teal" /> Calculated feasible route
+          <i className="ops-swatch teal" /> Calculated route
         </span>
         <span>
-          <i className="ops-swatch red" /> Blocked / restricted hazard
+          <i className="ops-swatch red" /> Blocked hazard
         </span>
         <span>
-          <i className="ops-swatch amber" /> Unverified / stale hazard
+          <i className="ops-swatch amber" /> Unverified hazard
         </span>
         <span>
-          <i className="ops-swatch purple" /> Silent-zone outreach candidate
+          <i className="ops-swatch purple" /> Silent-zone alert
         </span>
         {hazards.some((h) => h.operational_state !== 'cleared') && (
           <span className="amber">

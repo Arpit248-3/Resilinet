@@ -99,7 +99,7 @@ function RecordRow({row,readable}:{row:Entry;readable:boolean}){
   return <details className="record">
     <summary>
       <span>{readable?place:'Request'} · {row.event_id.slice(0,8)}</span>
-      <b className={received?'teal':'amber'}>{label(row)}</b>
+      <b className={received?'teal':row.error_code==='state_conflict'?'red':'amber'}>{label(row)}</b>
     </summary>
     <div className="stack">
       <small>Saved on this device · {day(row.queued_at)} · {clock(row.queued_at)} UTC · {row.attempts} sync attempts</small>
@@ -144,6 +144,11 @@ export function Requests({sync}:{sync:CitizenSync}){
     <p className="pad muted">
       Local browser storage is not encrypted by ResiliNet and can be cleared by the browser. Do not submit private personal data on shared devices.
     </p>
+    <div className="pad" style={{ paddingTop: 0 }}>
+      <small className="muted">
+        States: Saved locally / Pending synchronization (stored on device) · Synchronizing (uploading) · Received by server (committed) · Awaiting review / Conflict (coordinator review needed — never implies automatic dispatch).
+      </small>
+    </div>
     {queue.items?.map(row=><RecordRow key={row.event_id} row={row} readable={!!sync.session}/>)}
   </section>
 }
