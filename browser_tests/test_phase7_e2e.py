@@ -7,7 +7,6 @@ import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
 from urllib.request import urlopen
 
 import pytest
@@ -73,8 +72,8 @@ def live_env(tmp_path):
     try:
         restart()
         with sync_playwright() as p:
-            chrome = Path(os.getenv("PROGRAMFILES", "")) / "Google/Chrome/Application/chrome.exe"
-            browser = p.chromium.launch(executable_path=str(chrome) if chrome.is_file() else None)
+            # Match the pinned frontend runner and keep the network assertion unfiltered.
+            browser = p.chromium.launch()
             try:
                 yield browser, url, password, engine, settings, restart
             finally:
@@ -230,11 +229,36 @@ def test_phase7_gps_unseen_ai_map_and_restart_durability(live_env):
     coord.get_by_role("link", name="Operations").click()
     expect(coord.get_by_role("button", name="Sign out")).to_be_visible()
 
+    coord.get_by_text("Willow Bend exercise", exact=True).click()
+
+    def drill(button):
+        coord.get_by_role("button", name=button, exact=True).click()
+
+    drill("Start drill")
+    expect(coord.get_by_text("Drill running · 0/11", exact=False)).to_be_visible(timeout=30000)
+    drill("Next event")
+    has(coord, "3 exercise reports")
+    drill("Pause drill")
+    has(coord, "Drill paused · 1/11")
+
     # 4. Restart backend and confirm SQLite records & AI assessments survive process restart
     restart()
     coord.get_by_role("button", name="Refresh", exact=True).click()
     has(coord, "Priority 88%")
     has(coord, "3 reports")
+
+    drill("Load last drill")
+    drill("Resume drill")
+    drill("Finish drill")
+    has(coord, "Drill completed · 11/11")
+    has(coord, "Exercise receipt verified")
+    has(coord, "26 in transit · 0 reconciliation errors")
+    drill("Reset drill")
+    has(coord, "Drill running · 0/11")
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT count(*) FROM reports")) == 3
+        assert conn.scalar(text("SELECT count(*) FROM deliveries")) == 0
+        assert conn.scalar(text("SELECT step_index FROM simulation_runs")) == 0
 
     # 5. Honest offline failure in Operations (no fake fallback)
     coord_ctx.set_offline(True)

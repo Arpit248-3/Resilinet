@@ -377,6 +377,134 @@ export default function Operations({
   )
 }
 
+const drillResult = z.object({
+  simulation_run_id: z.uuid(),
+  step_index: z.int(),
+  max_steps: z.int(),
+  status: z.enum(['running', 'paused', 'completed']),
+  current_stage: z.string().nullable(),
+  simulated_state: z.object({
+    reports: z.int().optional(),
+    reserved: z.int().optional(),
+    delivered: z.int().optional(),
+    route_invalidated: z.boolean().optional(),
+    replacement_route: z.object({ distance_m: z.number() }).optional(),
+    simulated_receipt: z.object({ verified_in_exercise: z.boolean() }).optional(),
+    simulated_dashboard: z.object({ in_transit: z.int(), reconciliation_errors: z.int() }).optional(),
+  }),
+})
+
+function Drill({ session, online }: { session: Session; online: boolean }) {
+  const key = 'drill.' + disaster + '.' + session.actor
+  const [view, show] = useState<z.infer<typeof drillResult>>()
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState('')
+  const state = view?.simulated_state
+  const disabled = !online || busy
+
+  async function control(action: 'start' | 'step' | 'pause' | 'resume' | 'reset' | 'load', steps = 1) {
+    if (disabled) return
+    wait(true)
+    fail('')
+    try {
+      const id = action === 'start' ? crypto.randomUUID() : sessionStorage.getItem(key)
+      if (!id) throw new Error('No drill in this tab')
+      const url =
+        base +
+        '/simulation/runs' +
+        (action === 'start' ? '' : '/' + id + (action === 'load' ? '' : '/' + action))
+      const body =
+        action === 'load'
+          ? undefined
+          : {
+              schema_version: 1,
+              request_id: crypto.randomUUID(),
+              ...(action === 'start' ? { simulation_run_id: id } : {}),
+              ...(action === 'step' ? { steps, expected_step_index: view?.step_index } : {}),
+            }
+      const result = drillResult.parse(await request(url, session.token, body))
+      sessionStorage.setItem(key, result.simulation_run_id)
+      show(result)
+    } catch (e) {
+      fail(detail(e))
+    } finally {
+      wait(false)
+    }
+  }
+
+  return (
+    <details className="stack">
+      <summary>Willow Bend exercise</summary>
+      <p className="muted">
+        Replay an isolated flood response. Building the exercise may take up to 25 seconds. No live stock
+        or missions change.
+      </p>
+      <div className="ops-actions">
+        <Button disabled={disabled} onClick={() => control('start')}>
+          Start drill
+        </Button>
+        <Button variant="outline" disabled={disabled} onClick={() => control('load')}>
+          Load last drill
+        </Button>
+        {view?.status === 'running' && (
+          <>
+            <Button disabled={disabled} onClick={() => control('step')}>
+              Next event
+            </Button>
+            <Button
+              disabled={disabled}
+              onClick={() => control('step', view.max_steps - view.step_index)}
+            >
+              Finish drill
+            </Button>
+            <Button variant="outline" disabled={disabled} onClick={() => control('pause')}>
+              Pause drill
+            </Button>
+          </>
+        )}
+        {view?.status === 'paused' && (
+          <Button disabled={disabled} onClick={() => control('resume')}>
+            Resume drill
+          </Button>
+        )}
+        {view && (
+          <Button variant="outline" disabled={disabled} onClick={() => control('reset')}>
+            Reset drill
+          </Button>
+        )}
+      </div>
+      {busy && <p role="status">Updating drill…</p>}
+      {error && (
+        <p role="alert" className="notice amber">
+          {error}
+        </p>
+      )}
+      {view && (
+        <p role="status">
+          Drill {view.status} · {view.step_index}/{view.max_steps} ·{' '}
+          {readable(view.current_stage ?? 'ready')}
+        </p>
+      )}
+      {state && (
+        <ul>
+          {state.reports !== undefined && <li>{state.reports} exercise reports</li>}
+          {state.reserved !== undefined && <li>{state.reserved} packs initially reserved</li>}
+          {state.route_invalidated && <li>Flooding closed the original route</li>}
+          {state.replacement_route && <li>Detour · {state.replacement_route.distance_m} m</li>}
+          {state.delivered !== undefined && <li>{state.delivered} packs delivered</li>}
+          {state.simulated_receipt?.verified_in_exercise && <li>Exercise receipt verified</li>}
+          {state.simulated_dashboard && (
+            <li>
+              {state.simulated_dashboard.in_transit} in transit ·{' '}
+              {state.simulated_dashboard.reconciliation_errors} reconciliation errors
+            </li>
+          )}
+        </ul>
+      )}
+    </details>
+  )
+}
+
 function Desk({ session, online }: { session: Session; online: boolean }) {
   const { token, role, actor } = session
   const coordinator = role === 'coordinator'
@@ -445,8 +573,8 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
   async function refresh(aid = task?.assignment_id, start = offset) {
     if (coordinator) {
       const [current, roadGraph, hazardList, zoneList, snapView] = await Promise.all([
-        request<Board>('/api/dashboard?disaster_id=' + disaster + '&offset=' + start, token).then((raw) =>
-          snapshot.parse(raw),
+        request<Board>('/api/dashboard?disaster_id=' + disaster + '&offset=' + start, token).then(
+          (raw) => snapshot.parse(raw),
         ),
         get<Graph>('/roads/graph'),
         get<Hazard[]>('/hazards'),
@@ -486,7 +614,7 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
           show(current)
           stamp(current.as_of)
         })
-        .catch(() => { })
+        .catch(() => {})
     }, 10000)
     return () => clearInterval(timer)
   }, [autoPoll, busy, coordinator, offset, online, token])
@@ -552,12 +680,12 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
       (result.cryptographic_valid && result.trusted_issuer
         ? 'Signature verified'
         : 'Signature rejected') +
-      ' · ' +
-      readable(result.record_status) +
-      ' · ' +
-      (result.physical_delivery_confirmed
-        ? 'Independent evidence verified'
-        : 'Physical handoff unconfirmed'),
+        ' · ' +
+        readable(result.record_status) +
+        ' · ' +
+        (result.physical_delivery_confirmed
+          ? 'Independent evidence verified'
+          : 'Physical handoff unconfirmed'),
     )
   }
   const metric = data?.counts
@@ -599,6 +727,7 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
           {message}
         </p>
       )}
+      {exerciseMode && coordinator && <Drill session={session} online={online} />}
       {data && metric && (
         <>
           <div className="ops-metrics">
@@ -637,18 +766,16 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                 const latestOut = intel?.history.find((h) => h.status === 'active') ?? intel?.history[0]
                 const perReport = intel
                   ? Array.from(
-                    intel.history
-                      .reduce((acc, row) => {
-                        const key = (row as { event_id?: string }).event_id ?? row.job_id
-                        if (!acc.has(key)) acc.set(key, row)
-                        return acc
-                      }, new Map<string, (typeof intel.history)[number]>())
-                      .values(),
-                  )
+                      intel.history
+                        .reduce((acc, row) => {
+                          const key = (row as { event_id?: string }).event_id ?? row.job_id
+                          if (!acc.has(key)) acc.set(key, row)
+                          return acc
+                        }, new Map<string, (typeof intel.history)[number]>())
+                        .values(),
+                    )
                   : []
-                const allNeeds = Array.from(
-                  new Set(perReport.flatMap((h) => h.output?.needs ?? [])),
-                )
+                const allNeeds = Array.from(new Set(perReport.flatMap((h) => h.output?.needs ?? [])))
                 const allCategories = Array.from(
                   new Set(perReport.flatMap((h) => h.output?.categories ?? [])),
                 )
@@ -718,8 +845,7 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                         )}
                         {allMissing.length > 0 && (
                           <small className="amber">
-                            Missing inputs (never coerced to zero):{' '}
-                            {allMissing.map(readable).join(', ')}
+                            Missing inputs (never coerced to zero): {allMissing.map(readable).join(', ')}
                           </small>
                         )}
                         {allUnknown.length > 0 && (
@@ -746,7 +872,8 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                         {latestOut && (
                           <small className="muted">
                             Provenance: {latestOut.nlp_version} / {latestOut.evidence_version} /{' '}
-                            {latestOut.priority_version} · Snapshot {short(latestOut.snapshot_fingerprint)}
+                            {latestOut.priority_version} · Snapshot{' '}
+                            {short(latestOut.snapshot_fingerprint)}
                           </small>
                         )}
                         {intel.override && (
@@ -772,7 +899,9 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                                 priority_score: Number(form.get('priority')) / 100,
                                 confidence_score: i.confidence_score,
                                 urgency_score: i.urgency_score,
-                                people_estimate: form.get('people') ? Number(form.get('people')) : i.estimated_people,
+                                people_estimate: form.get('people')
+                                  ? Number(form.get('people'))
+                                  : i.estimated_people,
                                 reason: String(form.get('reason')),
                                 emergency_review: Boolean(form.get('emergency_review')),
                               })
@@ -913,7 +1042,9 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                   .map((r) => {
                     const highUrgency = r.emergency_review ?? (r.urgency_score ?? 0) >= 0.8
                     const lowCorroboration = r.confidence_score !== null && r.confidence_score < 0.6
-                    const categoryTags = Array.from(new Set([...(r.needs ?? []), ...(r.categories ?? [])]))
+                    const categoryTags = Array.from(
+                      new Set([...(r.needs ?? []), ...(r.categories ?? [])]),
+                    )
                     return (
                       <div key={r.event_id} className="ops-row stack-tight">
                         <b>
@@ -943,11 +1074,12 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                         ) : (
                           !r.incident_id && (
                             <small className="muted">
-                              Emergency summary and resource categories require incident triage or authorized report preview.
+                              Emergency summary and resource categories require incident triage or
+                              authorized report preview.
                             </small>
                           )
                         )}
-                        {(r.zone_name || r.landmark) ? (
+                        {r.zone_name || r.landmark ? (
                           <small className="muted">
                             Area: {[r.zone_name, r.landmark].filter(Boolean).join(' · ')}
                             {r.location_status ? ` (${readable(r.location_status)})` : ''}
@@ -955,7 +1087,8 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                         ) : (
                           !r.incident_id && (
                             <small className="muted">
-                              Zone/landmark withheld until linked; private prose and raw coordinates stay restricted.
+                              Zone/landmark withheld until linked; private prose and raw coordinates stay
+                              restricted.
                             </small>
                           )
                         )}
@@ -964,7 +1097,9 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                             Review triggers: {r.review_reasons.join(' · ')}
                           </small>
                         )}
-                        <small>{r.incident_id ? 'Linked to ' + short(r.incident_id) : 'Unassigned'}</small>
+                        <small>
+                          {r.incident_id ? 'Linked to ' + short(r.incident_id) : 'Unassigned'}
+                        </small>
                         {!r.incident_id && (
                           <div className="ops-actions">
                             <Button
@@ -1024,7 +1159,8 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                 <Radio /> Silent-zone review
               </h2>
               {data.zones.map((z) => {
-                const zd = zoneDetails.find((a) => a.zone_id === z.zone_id && !a.stale) ??
+                const zd =
+                  zoneDetails.find((a) => a.zone_id === z.zone_id && !a.stale) ??
                   zoneDetails.find((a) => a.zone_id === z.zone_id)
                 return (
                   <div key={z.name} className="ops-row stack-tight">
@@ -1096,11 +1232,25 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                         </label>
                         <label>
                           Connectivity estimate (0–1, blank if unknown)
-                          <input type="number" step="0.01" min="0" max="1" name="connectivity_estimate" defaultValue="0.1" />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="1"
+                            name="connectivity_estimate"
+                            defaultValue="0.1"
+                          />
                         </label>
                         <label>
                           Hazard severity (0–1)
-                          <input type="number" step="0.01" min="0" max="1" name="hazard_severity" defaultValue="0.85" />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="1"
+                            name="hazard_severity"
+                            defaultValue="0.85"
+                          />
                         </label>
                         <label>
                           Population estimate
@@ -1108,7 +1258,14 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                         </label>
                         <label>
                           Evidence coverage (0–1)
-                          <input type="number" step="0.01" min="0" max="1" name="evidence_coverage" defaultValue="0.2" />
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="1"
+                            name="evidence_coverage"
+                            defaultValue="0.2"
+                          />
                         </label>
                         <Button type="submit" disabled={disabled}>
                           Save zone telemetry
@@ -1173,7 +1330,9 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                   <b className="amber">Unmet &amp; outreach escalations</b>
                   {allocSnap.unmet_escalations.map((esc, idx) => (
                     <small key={idx}>
-                      {esc.incident_id ? `Incident ${short(esc.incident_id)}` : `Zone ${short(esc.zone_id ?? '')}`}
+                      {esc.incident_id
+                        ? `Incident ${short(esc.incident_id)}`
+                        : `Zone ${short(esc.zone_id ?? '')}`}
                       {esc.unmet ? ` · Unmet ${esc.unmet}` : ''}
                       {esc.recommended_action ? ` · ${esc.recommended_action}` : ''}
                       {esc.reasons?.length ? ` · ${esc.reasons.join(' · ')}` : ''}
@@ -1286,10 +1445,10 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
                     }>('/reconciliation')
                     notify(
                       result.total +
-                      ' discrepancies · ' +
-                      result.checked_receipts +
-                      ' receipts checked ' +
-                      result.discrepancies.map((x) => x.code).join(', '),
+                        ' discrepancies · ' +
+                        result.checked_receipts +
+                        ' receipts checked ' +
+                        result.discrepancies.map((x) => x.code).join(', '),
                     )
                   })
                 }
@@ -1359,7 +1518,9 @@ function Desk({ session, online }: { session: Session; online: boolean }) {
               {route.excluded_roads && route.excluded_roads.length > 0 && (
                 <small className="amber">
                   Excluded roads:{' '}
-                  {route.excluded_roads.map((x) => `${short(x.road_id)} (${readable(x.reason)})`).join(' · ')}
+                  {route.excluded_roads
+                    .map((x) => `${short(x.road_id)} (${readable(x.reason)})`)
+                    .join(' · ')}
                 </small>
               )}
               {route.warnings && route.warnings.length > 0 && (

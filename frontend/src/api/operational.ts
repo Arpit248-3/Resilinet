@@ -32,7 +32,7 @@ export async function request<T>(
     redirect: 'error',
     cache: 'no-store',
     credentials: 'omit',
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(path.endsWith('/simulation/runs') ? 30000 : 10000),
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
