@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 type Shell = 'Checking offline access' | 'Ready offline' | 'Offline cache unavailable' | 'Dev mode · no offline reload'
 let installation: Promise<Shell> | undefined
@@ -50,6 +50,7 @@ export function useShell() {
 
 export function useAppUpdate(canAutoReload: boolean) {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null)
+  const reloadOnSwapRef = useRef(false)
 
   useEffect(() => {
     if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return
@@ -73,6 +74,8 @@ export function useAppUpdate(canAutoReload: boolean) {
     }
 
     const onControllerChange = () => {
+      if (!reloadOnSwapRef.current) return
+      reloadOnSwapRef.current = false
       const last = Number(sessionStorage.getItem('resilinet-sw-reload-ts') || '0')
       if (Date.now() - last < 5000) return
       sessionStorage.setItem('resilinet-sw-reload-ts', String(Date.now()))
@@ -99,6 +102,7 @@ export function useAppUpdate(canAutoReload: boolean) {
     if (!waitingWorker || !canAutoReload) return
     const last = Number(sessionStorage.getItem('resilinet-sw-reload-ts') || '0')
     if (Date.now() - last < 5000) return
+    reloadOnSwapRef.current = true
     waitingWorker.postMessage('skip-waiting')
   }, [waitingWorker, canAutoReload])
 
@@ -107,6 +111,7 @@ export function useAppUpdate(canAutoReload: boolean) {
     applyUpdate: () => {
       if (!waitingWorker) return
       sessionStorage.removeItem('resilinet-sw-reload-ts')
+      reloadOnSwapRef.current = true
       waitingWorker.postMessage('skip-waiting')
     },
   }

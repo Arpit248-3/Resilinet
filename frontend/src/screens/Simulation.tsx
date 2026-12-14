@@ -29,6 +29,7 @@ import { EvidenceCenter } from '@/components/EvidenceCenter'
 import { GUIDED_STEPS, GuidedDemo } from '@/components/GuidedDemo'
 import { SiteDetail } from '@/components/Details'
 import { RegionMap } from '@/components/RegionMap'
+import { LiveCustomSimulation } from '@/components/ops/LiveCustomSimulation'
 import { Button } from '@/components/ui/button'
 import simBundle from '@/fixtures/simulation.json'
 import { clock, code, pct, words } from '@/lib/utils'
@@ -100,8 +101,16 @@ function toOperations(sc: SimScenario, baseOps: Operations): Operations {
   }
 }
 
-export default function Simulation({ ops }: { ops: Operations }) {
-  const [tab, setTab] = useState<'lab' | 'guided' | 'evidence'>('lab')
+export default function Simulation({
+  ops,
+  opsToken,
+  opsRole,
+}: {
+  ops: Operations
+  opsToken?: string
+  opsRole?: string
+}) {
+  const [tab, setTab] = useState<'lab' | 'live' | 'guided' | 'evidence'>('lab')
   const [scenarioId, setScenarioId] = useState<string>('baseline')
   const [destination, setDestination] = useState<string>(ops.villages[0]?.id ?? '')
   const [showAlt, setShowAlt] = useState<boolean>(true)
@@ -208,6 +217,17 @@ export default function Simulation({ ops }: { ops: Operations }) {
           >
             <GitCompare /> Experimental Evidence Center
           </button>
+          {disaster && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'live'}
+              className={'btn btn-small ' + (tab === 'live' ? 'btn-primary' : 'btn-outline')}
+              onClick={() => setTab('live')}
+            >
+              <SlidersHorizontal /> Live Python Engine
+            </button>
+          )}
         </div>
         {tab === 'lab' && scenarioId !== 'baseline' && (
           <Button variant="outline" size="sm" onClick={() => setScenarioId('baseline')}>
@@ -236,6 +256,8 @@ export default function Simulation({ ops }: { ops: Operations }) {
       )}
 
       {tab === 'evidence' && <EvidenceCenter villageName={ops.name} />}
+
+      {tab === 'live' && <LiveCustomSimulation opsToken={opsToken} opsRole={opsRole} />}
 
       {tab === 'lab' && (
         <div className="stack">

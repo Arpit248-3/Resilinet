@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Activity, AlertTriangle, BrainCircuit, Search, ShieldAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { LiveSosAnalyzer } from '@/components/ops/LiveSosAnalyzer'
+import { disaster } from '@/api/operational'
 import {
   cmd,
   percent,
@@ -10,6 +12,7 @@ import {
   type Board,
   type IncidentAssessmentDetail,
   type OpsIncident,
+  type ReportDetailResult,
 } from '@/types/operations'
 
 export function AiExplanationCard({
@@ -164,6 +167,8 @@ export function IncidentWorkspace({
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'review' | 'unassigned'>('all')
+  const [reportDetails, setReportDetails] = useState<Record<string, ReportDetailResult>>({})
+  const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({})
   const stock = data.inventory[0]
 
   const filteredIncidents = useMemo(() => {
@@ -509,6 +514,44 @@ export function IncidentWorkspace({
                     ))}
                   </div>
                 )}
+                {mode === 'incidents' && (
+                  <div className="stack-tight">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={() => {
+                        if (openDetails[r.event_id]) {
+                          setOpenDetails((prev) => ({ ...prev, [r.event_id]: false }))
+                          return
+                        }
+                        void onRun(async () => {
+                          const det = await requestApi<ReportDetailResult>(
+                            `/reports/${r.event_id}?disaster_id=${disaster}`,
+                          )
+                          setReportDetails((prev) => ({ ...prev, [r.event_id]: det }))
+                          setOpenDetails((prev) => ({ ...prev, [r.event_id]: true }))
+                        })
+                      }}
+                    >
+                      {openDetails[r.event_id] ? 'Hide operational detail' : 'Load operational detail'}
+                    </Button>
+                    {openDetails[r.event_id] && reportDetails[r.event_id] && (
+                      <div className="ops-ai-box stack-tight">
+                        <small>
+                          <b>Report prose:</b> {reportDetails[r.event_id].text}
+                        </small>
+                        <small className="muted">
+                          Location status: {readable(reportDetails[r.event_id].location_status)} ·{' '}
+                          {reportDetails[r.event_id].location?.latitude != null
+                            ? `${reportDetails[r.event_id].location!.latitude!.toFixed(4)}° N, ${reportDetails[r.event_id].location!.longitude!.toFixed(4)}° E (±${Math.round(reportDetails[r.event_id].location!.accuracy_m ?? 0)} m, ${reportDetails[r.event_id].location!.source ?? 'gps'})`
+                            : 'No device GPS coordinates attached'}
+                        </small>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )
           })
@@ -562,6 +605,7 @@ export function IncidentWorkspace({
             )}
           </section>
         </div>
+        <LiveSosAnalyzer disabled={disabled} onRun={onRun} requestApi={requestApi} />
       </div>
     )
   }

@@ -33,6 +33,22 @@ export type LiveGraphEdge = {
   destination_node_id: string
   distance_m: number
   baseline_hazard_severity: number
+  polyline?: [number, number][] | null
+  road_name?: string | null
+  geometry_status?: string | null
+}
+
+export type LiveResponderMarker = {
+  user_id: string
+  username: string
+  availability: string
+  sharing_status: string
+  position_status: string
+  latitude: number | null
+  longitude: number | null
+  accuracy_m: number | null
+  observed_at: string | null
+  age_seconds: number | null
 }
 
 export type LiveHazard = {
@@ -129,6 +145,7 @@ export function OperationsMap({
   edges,
   hazards,
   zones,
+  responders = [],
   route,
   simulationMode,
   online,
@@ -140,6 +157,7 @@ export function OperationsMap({
   edges: LiveGraphEdge[]
   hazards: LiveHazard[]
   zones: LiveZone[]
+  responders?: LiveResponderMarker[]
   route?: LiveRoute
   simulationMode: boolean
   online: boolean
@@ -219,7 +237,10 @@ export function OperationsMap({
       const b = coordById.get(edge.destination_node_id)
       if (!a || !b) continue
       const style = edgeStyle(edge.road_id, hazards, activeRoads, routeFeasible)
-      L.polyline([a, b], {
+      const hasPolyline = !useSimple && Array.isArray(edge.polyline) && edge.polyline.length >= 2
+      const shapePts = hasPolyline ? edge.polyline! : [a, b]
+      const geomNote = hasPolyline ? 'Validated polyline' : 'Straight endpoints (schematic)'
+      L.polyline(shapePts, {
         color: style.color,
         weight: style.weight,
         dashArray: style.dashArray,
@@ -227,8 +248,36 @@ export function OperationsMap({
       })
         .addTo(map)
         .bindTooltip(
-          `${edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')}`,
+          `${edge.road_name || edge.road_id.slice(0, 8)} · ${edge.distance_m} m · ${style.label.replaceAll('_', ' ')} · ${geomNote}`,
         )
+    }
+
+    if (!useSimple) {
+      for (const resp of responders) {
+        if (
+          typeof resp.latitude !== 'number' ||
+          !Number.isFinite(resp.latitude) ||
+          typeof resp.longitude !== 'number' ||
+          !Number.isFinite(resp.longitude)
+        ) {
+          continue
+        }
+        const tone =
+          resp.position_status === 'fresh'
+            ? 'teal'
+            : resp.position_status === 'stale'
+              ? 'amber'
+              : 'slate'
+        const ageText = resp.age_seconds != null ? `${resp.age_seconds}s ago` : 'unrecorded'
+        const accText = resp.accuracy_m != null ? ` · ±${Math.round(resp.accuracy_m)}m` : ''
+        L.marker([resp.latitude, resp.longitude], {
+          icon: makePin(MapPin, tone, `${resp.username}`, false),
+        })
+          .addTo(map)
+          .bindTooltip(
+            `Responder ${resp.username} · ${resp.position_status.replaceAll('_', ' ')} (${ageText}${accText})`,
+          )
+      }
     }
 
     const zoneById = new Map(zones.map((z) => [z.zone_id, z]))
@@ -280,6 +329,7 @@ export function OperationsMap({
     onSelectZone,
     online,
     osmTiles,
+    responders,
     route?.road_ids,
     route?.status,
     schematic,
@@ -300,6 +350,14 @@ export function OperationsMap({
           e.source_node_id === selectedNode.node_id || e.destination_node_id === selectedNode.node_id,
       )
     : []
+
+  const polylineCount = edges.filter((e) => e.geometry_status === 'polyline').length
+  const liveResponderCount = responders.filter(
+    (r) => r.position_status === 'fresh' && r.latitude !== null && r.longitude !== null,
+  ).length
+  const trackedResponderCount = responders.filter(
+    (r) => r.latitude !== null && r.longitude !== null,
+  ).length
 
   if (nodes.length === 0) {
     return (
@@ -326,7 +384,7 @@ export function OperationsMap({
             ·{' '}
             {route?.map_tiles_status === 'cached_snapshot'
               ? 'Cached tile snapshot'
-              : 'Offline vector overlay · Responder GPS awaits v0.2'}
+              : `Offline vector overlay · Geometry: ${polylineCount}/${edges.length} polyline(s) · Responders: ${liveResponderCount} fresh / ${trackedResponderCount} mapped`}
           </small>
         </div>
         <div className="ops-actions">

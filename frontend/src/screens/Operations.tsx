@@ -22,12 +22,16 @@ import {
   uuid,
   type AllocSnapshot,
   type Board,
+  type DependencyHealth,
   type Graph,
   type Hazard,
   type IncidentAssessmentDetail,
+  type MissionSummaryView,
   type OpsSession,
   type Plan,
   type Receipt,
+  type ResponderPositionItem,
+  type ResponderProfileView,
   type Road,
   type Task,
   type ZoneAssessmentDetail,
@@ -220,6 +224,10 @@ function Desk({
   const [fromNodeId, setFromNodeId] = useState('')
   const [toNodeId, setToNodeId] = useState('')
   const [travelMode, setTravelMode] = useState<'car' | 'truck' | 'motorcycle' | 'walking'>('car')
+  const [dependencies, setDependencies] = useState<DependencyHealth>()
+  const [responderPositions, setResponderPositions] = useState<ResponderPositionItem[]>([])
+  const [missions, setMissions] = useState<MissionSummaryView[]>([])
+  const [myProfile, setMyProfile] = useState<ResponderProfileView>()
 
   const get = useCallback(
     <T,>(url: string, body?: object, method?: string) => request<T>(base + url, token, body, method),
@@ -284,10 +292,29 @@ function Desk({
       if (!selectedIncidentId && current.incidents[0]) {
         setSelectedIncidentId(current.incidents[0].incident_id)
       }
+      if (current.responder_positions) {
+        setResponderPositions(current.responder_positions)
+      }
+      if (!dependencies) {
+        void request<DependencyHealth>('/api/health/dependencies', '')
+          .then(setDependencies)
+          .catch(() => undefined)
+      }
+      if (section === 'missions') {
+        void get<{ missions: MissionSummaryView[] }>('/missions')
+          .then((res) => setMissions(res.missions))
+          .catch(() => undefined)
+      }
       if (aid) await loadTask(aid)
     } else {
       const mine = await get<{ assignment_id: string }[]>('/records/assignments')
       list(mine)
+      const [profRes, missionRes] = await Promise.allSettled([
+        get<ResponderProfileView>('/responders/me/profile'),
+        get<{ missions: MissionSummaryView[] }>('/missions'),
+      ])
+      if (profRes.status === 'fulfilled') setMyProfile(profRes.value)
+      if (missionRes.status === 'fulfilled') setMissions(missionRes.value.missions)
       if (mine.length)
         await loadTask(mine.find((x) => x.assignment_id === aid)?.assignment_id ?? mine[0].assignment_id)
       else {
@@ -301,6 +328,13 @@ function Desk({
   useEffect(() => {
     if (online) void run(async () => refresh())
   }, [online])
+
+  useEffect(() => {
+    if (!coordinator || !online || section !== 'missions') return
+    void get<{ missions: MissionSummaryView[] }>('/missions')
+      .then((res) => setMissions(res.missions))
+      .catch(() => undefined)
+  }, [coordinator, get, online, section])
 
   useEffect(() => {
     if (!coordinator || !online || !autoPoll) return
@@ -418,6 +452,7 @@ function Desk({
         error={error}
         message={message}
         staleHint={staleHint}
+        dependencies={dependencies}
       />
 
       {coordinator && !data && busy && (
@@ -437,6 +472,9 @@ function Desk({
           token={token}
           data={data}
           tasks={tasks}
+          missions={missions}
+          myProfile={myProfile}
+          onProfileChange={setMyProfile}
           task={task}
           route={route}
           graph={graph}
@@ -484,6 +522,7 @@ function Desk({
                     edges={graph.edges}
                     hazards={hazards}
                     zones={data.zones}
+                    responders={responderPositions}
                     route={route}
                     simulationMode={graph.simulation_mode}
                     online={online}
@@ -607,6 +646,7 @@ function Desk({
                   edges={graph.edges}
                   hazards={hazards}
                   zones={data.zones}
+                  responders={responderPositions}
                   route={route}
                   simulationMode={graph.simulation_mode}
                   online={online}
@@ -683,6 +723,8 @@ function Desk({
               token={token}
               data={data}
               tasks={data.tasks}
+              missions={missions}
+              responderPositions={responderPositions}
               task={task}
               route={route}
               graph={graph}

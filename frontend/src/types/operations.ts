@@ -94,6 +94,27 @@ export const snapshot = z.object({
       evidence_status: z.string(),
     }),
   ),
+  responder_positions: z
+    .array(
+      z.object({
+        user_id: id,
+        username: z.string(),
+        availability: z.string(),
+        sharing_status: z.string(),
+        position_status: z.string(),
+        assignment_id: id.nullable(),
+        latitude: z.number().nullable(),
+        longitude: z.number().nullable(),
+        accuracy_m: z.number().nullable(),
+        location_source: z.string(),
+        transport_mode: z.string(),
+        observed_at: z.string().nullable(),
+        received_at: z.string().nullable(),
+        last_heartbeat_at: z.string().nullable(),
+        age_seconds: z.int().nullable(),
+      }),
+    )
+    .optional(),
 })
 
 export type Board = z.infer<typeof snapshot>
@@ -280,6 +301,130 @@ export type ReviewRecord = {
   reason: string
   recovery_reason: string | null
   decision: string | null
+}
+
+export type DependencyHealth = {
+  status: string
+  ready: boolean
+  database: string
+  database_writable: boolean
+  migration_head_match: boolean
+  intelligence: string
+  decision_engine: string
+  routing: string
+  simulation: string
+  signing: string
+  worker: string
+  receipt_worker: string
+  worker_queue: string
+}
+
+export type ResponderPositionItem = {
+  user_id: string
+  username: string
+  availability: string
+  sharing_status: string
+  position_status: string
+  assignment_id: string | null
+  latitude: number | null
+  longitude: number | null
+  accuracy_m: number | null
+  location_source: string
+  transport_mode: string
+  observed_at: string | null
+  received_at: string | null
+  last_heartbeat_at: string | null
+  age_seconds: number | null
+}
+
+export type ResponderProfileView = {
+  schema_version: number
+  disaster_id: string
+  user_id: string
+  availability: string
+  availability_updated_at: string | null
+  sharing_status: string
+  sharing_seq: number
+  sharing_started_at?: string | null
+  sharing_stopped_at?: string | null
+  latest_latitude?: number | null
+  latest_longitude?: number | null
+  latest_accuracy_m?: number | null
+  latest_observed_at?: string | null
+  location_source?: string | null
+  transport_mode?: string | null
+  version: number
+  updated_at: string
+}
+
+export type MissionSummaryView = {
+  assignment_id: string
+  incident_id: string
+  volunteer_id: string
+  assignment_status: string
+  lifecycle_status: string
+  mission_status: string
+  extended_status?: string | null
+  version: number
+  mission_version: number
+  route_status?: string | null
+  route_requires_acknowledgement?: boolean
+  destination_node_id?: string | null
+  reassignment_required?: boolean
+  updated_at: string
+}
+
+export type LiveAnalyzeResult = {
+  schema_version: number
+  disaster_id: string
+  advisory_only?: boolean
+  persisted?: boolean
+  engine_version: string
+  classifier_version: string
+  urgency_signal: number
+  people_estimate: number | null
+  needs: string[]
+  categories: string[]
+  findings: {
+    field: string
+    status: string
+    snippet: string
+    reason: string
+    count?: number | null
+    unit?: string | null
+  }[]
+  unknown_fields: string[]
+  contradictions: string[]
+  review_reasons: string[]
+  requires_review: boolean
+  classifier_labels: string[]
+  classifier_coverage: number | null
+  classifier_abstention: string | null
+  reasons: string[]
+  limitations: string
+  location_status?: string
+  device_location_present?: boolean
+  reported_incident_location_present?: boolean
+  verified_location?: boolean
+}
+
+export type ReportDetailResult = {
+  event_id: string
+  text: string
+  captured_at: string
+  received_at: string
+  location_status: string
+  location: {
+    latitude: number | null
+    longitude: number | null
+    accuracy_m: number | null
+    source: string | null
+    landmark?: string | null
+    observed_at?: string | null
+  } | null
+  processing_status?: string | null
+  summary?: string | null
+  zone_name?: string | null
 }
 
 export type Receipt = {

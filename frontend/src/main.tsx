@@ -182,7 +182,13 @@ function App() {
             onSessionChange={setOpsSession}
           />
         ) : (
-          <Console screen={current} focus={focus} rawScreen={screen} />
+          <Console
+            screen={current}
+            focus={focus}
+            rawScreen={screen}
+            opsToken={opsSession?.token}
+            opsRole={opsSession?.role}
+          />
         )}
       </Suspense>
     </ScreenBoundary>

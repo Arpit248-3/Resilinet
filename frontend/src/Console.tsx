@@ -18,10 +18,14 @@ export default function Console({
   screen,
   focus,
   rawScreen,
+  opsToken,
+  opsRole,
 }: {
   screen: (typeof navigation)[number]
   focus?: string
   rawScreen?: string
+  opsToken?: string
+  opsRole?: string
 }) {
   const [ops, setOps] = useState<Operations>()
   const [error, setError] = useState('')
@@ -179,7 +183,7 @@ export default function Console({
               <Logistics ops={ops} focus={focus} stock={stock} holds={holds} setHolds={setHolds} />
             )}
             {screen.key === 'verification' && <Verification ops={ops} />}
-            {screen.key === 'simulation' && <Simulation ops={ops} />}
+            {screen.key === 'simulation' && <Simulation ops={ops} opsToken={opsToken} opsRole={opsRole} />}
           </>
         )}
       </Suspense>

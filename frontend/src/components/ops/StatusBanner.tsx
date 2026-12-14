@@ -1,6 +1,6 @@
 import { RefreshCw, Wifi, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import type { Board } from '@/types/operations'
+import type { Board, DependencyHealth } from '@/types/operations'
 
 export function StatusBanner({
   title,
@@ -16,6 +16,7 @@ export function StatusBanner({
   error,
   message,
   staleHint,
+  dependencies,
 }: {
   title: string
   online: boolean
@@ -30,6 +31,7 @@ export function StatusBanner({
   error: string
   message: string
   staleHint?: boolean
+  dependencies?: DependencyHealth
 }) {
   return (
     <div className="stack-tight">
@@ -40,6 +42,18 @@ export function StatusBanner({
             {online ? <Wifi /> : <WifiOff />}
             {online ? 'Connected' : 'Offline · Last known only'}
           </span>
+          {dependencies && (
+            <span
+              className={`badge ${
+                dependencies.ready && dependencies.worker === 'ready' && dependencies.receipt_worker === 'ready'
+                  ? 'teal'
+                  : 'amber'
+              }`}
+              title={`DB: ${dependencies.database} · AI worker: ${dependencies.worker} (${dependencies.worker_queue}) · Signing: ${dependencies.receipt_worker}`}
+            >
+              AI: {dependencies.worker} · Queue: {dependencies.worker_queue} · Signer: {dependencies.receipt_worker}
+            </span>
+          )}
           {staleHint && (
             <span className="badge amber">Intelligence or route updates require reassessment</span>
           )}

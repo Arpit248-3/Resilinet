@@ -146,7 +146,7 @@ export function Requests({sync}:{sync:CitizenSync}){
     </p>
     <div className="pad" style={{ paddingTop: 0 }}>
       <small className="muted">
-        States: Saved locally / Pending synchronization (stored on device) · Synchronizing (uploading) · Received by server (committed) · Awaiting review / Conflict (coordinator review needed — never implies automatic dispatch).
+        Queue status tracks local device storage, active upload, server acknowledgement, or coordinator conflict review — saving never implies automatic dispatch.
       </small>
     </div>
     {queue.items?.map(row=><RecordRow key={row.event_id} row={row} readable={!!sync.session}/>)}
