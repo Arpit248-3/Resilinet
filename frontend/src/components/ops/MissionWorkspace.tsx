@@ -3,6 +3,7 @@ import { Compass, Navigation, Radio, Route, ShieldAlert, Truck } from 'lucide-re
 import { Button } from '@/components/ui/button'
 import { localDeliveries, recordDelivery, transmit } from '@/api/fieldDelivery'
 import { disaster, exerciseMode, request } from '@/api/operational'
+import { ReceiptQrTools } from '@/components/ops/ReceiptQrTools'
 import {
   cmd,
   readable,
@@ -935,6 +936,18 @@ export function MissionWorkspace({
           )}
         </section>
       </div>
+
+      <details className="panel pad">
+        <summary>Responder cryptographic receipt &amp; QR verification</summary>
+        <div style={{ marginTop: 10 }}>
+          <ReceiptQrTools
+            online={online}
+            token={token}
+            defaultDisasterId={disaster}
+            compact
+          />
+        </div>
+      </details>
     </div>
   )
 }

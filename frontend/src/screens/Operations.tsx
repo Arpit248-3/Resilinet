@@ -12,6 +12,14 @@ import { LogisticsWorkspace } from '@/components/ops/LogisticsWorkspace'
 import { MissionWorkspace } from '@/components/ops/MissionWorkspace'
 import { VerificationWorkspace } from '@/components/ops/VerificationWorkspace'
 import { ExerciseDrill } from '@/components/ops/ExerciseDrill'
+import { ReceiptQrTools } from '@/components/ops/ReceiptQrTools'
+import {
+  AdminOversightWorkspace,
+  MedicalTriageWorkspace,
+  NgoReliefWorkspace,
+  ShelterCampWorkspace,
+  VolunteerWorkspace,
+} from '@/components/ops/StakeholderWorkspaces'
 import {
   cmd,
   detail,
@@ -90,7 +98,7 @@ export default function Operations({
         .array(z.object({ disaster_id: id, role: z.string(), inventory_write: z.boolean() }))
         .parse(await request('/api/me/operations', access_token))
       const scope = roles.find((x) => x.disaster_id === disaster)
-      if (!scope || !['coordinator', 'volunteer'].includes(scope.role))
+      if (!scope || !['coordinator', 'volunteer', 'administrator'].includes(scope.role))
         throw Error('Staff access required for this operation')
       const actor = id.parse(
         JSON.parse(atob(access_token.split('.')[1].replaceAll('-', '+').replaceAll('_', '/'))).sub,
@@ -172,12 +180,19 @@ export default function Operations({
 const SECTION_TITLES: Record<OpsSection, string> = {
   operations: 'Response overview',
   overview: 'Response overview',
+  portal: 'Stakeholder portal',
+  verify: 'Independent receipt verification',
+  volunteer: 'Community volunteer workspace',
   incidents: 'Incidents & report triage',
   intelligence: 'AI intelligence breakdown',
   'silent-zones': 'Silent-zone investigation',
   map: 'Operational map & routes',
   logistics: 'Logistics & allocation',
   missions: 'Missions & responder custody',
+  ngo: 'NGO & relief coordination',
+  medical: 'Medical response triage view',
+  shelter: 'Shelter & relief camp view',
+  admin: 'Disaster administration oversight',
   verification: 'Delivery verification',
   simulation: 'Simulation laboratory',
 }
@@ -309,12 +324,16 @@ function Desk({
     } else {
       const mine = await get<{ assignment_id: string }[]>('/records/assignments')
       list(mine)
-      const [profRes, missionRes] = await Promise.allSettled([
+      const [profRes, missionRes, graphRes, hazardRes] = await Promise.allSettled([
         get<ResponderProfileView>('/responders/me/profile'),
         get<{ missions: MissionSummaryView[] }>('/missions'),
+        get<Graph>('/roads/graph'),
+        get<Hazard[]>('/hazards'),
       ])
       if (profRes.status === 'fulfilled') setMyProfile(profRes.value)
       if (missionRes.status === 'fulfilled') setMissions(missionRes.value.missions)
+      if (graphRes.status === 'fulfilled') map(graphRes.value)
+      if (hazardRes.status === 'fulfilled') flag(hazardRes.value)
       if (mine.length)
         await loadTask(mine.find((x) => x.assignment_id === aid)?.assignment_id ?? mine[0].assignment_id)
       else {
@@ -434,7 +453,15 @@ function Desk({
       zoneDetails.some((z) => z.stale) ||
       (metric && metric.stale_routes > 0),
   )
-  const heading = coordinator ? SECTION_TITLES[section] : 'My assignments'
+  const heading = coordinator
+    ? SECTION_TITLES[section]
+    : section === 'volunteer'
+      ? 'Community volunteer workspace'
+      : section === 'verification'
+        ? 'Delivery verification'
+        : !['missions', 'operations', 'overview'].includes(section)
+          ? 'Access restricted'
+          : 'My assignments'
 
   return (
     <div className="ops stack">
@@ -465,7 +492,53 @@ function Desk({
         </div>
       )}
 
-      {!coordinator && (
+      {!coordinator && section === 'volunteer' && (
+        <VolunteerWorkspace
+          actor={actor}
+          missions={missions}
+          tasks={tasks}
+          graph={graph}
+          hazards={hazards}
+          disabled={disabled}
+          onRun={run}
+          requestApi={get}
+          onRefresh={() => refresh()}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {!coordinator && section === 'verification' && (
+        <section className="panel pad stack">
+          <h2>Volunteer / Responder Receipt Verification</h2>
+          <small className="muted">
+            Global delivery lists require coordinator RBAC; use the offline/online Ed25519 QR verifier
+            below for signed handover receipts.
+          </small>
+          <ReceiptQrTools online={online} token={token} defaultDisasterId={disaster} />
+        </section>
+      )}
+
+      {!coordinator &&
+        !['volunteer', 'missions', 'operations', 'overview', 'verification'].includes(section) && (
+          <section className="panel pad stack">
+            <h2>Access Restricted by Backend RBAC</h2>
+            <p className="notice amber">
+              Your authenticated backend role is <strong>{session.role}</strong>. FastAPI{' '}
+              <code>access_grants</code> restricts <code>{section}</code> endpoints to coordinator accounts
+              (direct API calls from this token return HTTP 403 forbidden).
+            </p>
+            <div className="ops-actions">
+              <Button type="button" onClick={() => onNavigate?.('#volunteer')}>
+                Open Volunteer Tasks
+              </Button>
+              <Button type="button" variant="outline" onClick={() => onNavigate?.('#missions')}>
+                Open Responder Missions
+              </Button>
+            </div>
+          </section>
+        )}
+
+      {!coordinator && ['missions', 'operations', 'overview'].includes(section) && (
         <MissionWorkspace
           coordinator={false}
           actor={actor}
@@ -749,6 +822,51 @@ function Desk({
               onBlock={block}
               setPending={queue}
               onNotify={notify}
+            />
+          )}
+
+          {section === 'volunteer' && (
+            <VolunteerWorkspace
+              actor={actor}
+              missions={missions}
+              tasks={tasks}
+              graph={graph}
+              hazards={hazards}
+              disabled={disabled}
+              onRun={run}
+              requestApi={get}
+              onRefresh={() => refresh()}
+              onNavigate={onNavigate}
+            />
+          )}
+
+          {section === 'ngo' && (
+            <NgoReliefWorkspace
+              data={data}
+              allocSnap={allocSnap}
+              onNavigate={(target) => onNavigate?.(target)}
+            />
+          )}
+
+          {section === 'medical' && (
+            <MedicalTriageWorkspace
+              data={data}
+              onNavigate={(target) => onNavigate?.(target)}
+            />
+          )}
+
+          {section === 'shelter' && (
+            <ShelterCampWorkspace
+              data={data}
+              onNavigate={(target) => onNavigate?.(target)}
+            />
+          )}
+
+          {section === 'admin' && (
+            <AdminOversightWorkspace
+              data={data}
+              dependencies={dependencies}
+              onNavigate={(target) => onNavigate?.(target)}
             />
           )}
 

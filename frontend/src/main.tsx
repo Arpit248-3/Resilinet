@@ -7,6 +7,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Smartphone,
+  Users,
   WifiOff,
 } from 'lucide-react'
 import '@fontsource-variable/inter/wght.css'
@@ -23,6 +24,12 @@ import { disaster, exerciseMode } from './api/operational'
 
 const Operations = lazy(() => import('./screens/Operations'))
 const Console = lazy(() => import('./Console'))
+const StakeholderPortal = lazy(() =>
+  import('./screens/StakeholderPortal').then((m) => ({ default: m.StakeholderPortal })),
+)
+const PublicVerifier = lazy(() =>
+  import('./screens/PublicVerifier').then((m) => ({ default: m.PublicVerifier })),
+)
 
 // Keep navigation and the local form reachable if a lazy chunk cannot load.
 class ScreenBoundary extends Component<{ children: ReactNode; screen: string }> {
@@ -58,8 +65,10 @@ function App() {
   const [installEvent, setInstallEvent] = useState<InstallPromptEvent | null>(null)
   const [screen, focus] = hash.slice(1).split('/')
   const field = screen === 'citizen'
+  const portalPage = screen === 'portal'
+  const verifyPage = screen === 'verify'
   const opsSection = disaster ? resolveOpsSection(screen) : null
-  const ops = !!disaster && !field && opsSection !== 'simulation'
+  const ops = !!disaster && !field && !portalPage && !verifyPage && opsSection !== 'simulation'
   const shell = useShell()
   const { updateReady, applyUpdate } = useAppUpdate(online && !field && !opsSession)
   const sync = useCitizenSync(online)
@@ -99,9 +108,18 @@ function App() {
 
   useEffect(() => {
     document.title =
-      'ResiliNet · ' + (field ? 'Citizen SOS' : disaster ? activeOpsNav.title : current.label)
+      'ResiliNet · ' +
+      (field
+        ? 'Citizen SOS'
+        : portalPage
+          ? 'Stakeholder Portal'
+          : verifyPage
+            ? 'Public Verifier'
+            : disaster
+              ? activeOpsNav.title
+              : current.label)
     document.getElementById('main')?.focus({ preventScroll: true })
-  }, [field, activeOpsNav.title, current.label, focus])
+  }, [field, portalPage, verifyPage, activeOpsNav.title, current.label, focus])
 
   const fallbackLinks = (
     <nav aria-label="Workspace" onClick={() => setMenu(false)}>
@@ -116,14 +134,18 @@ function App() {
 
   const renderSidebarLinks = (compactIcons: boolean) => (
     <nav aria-label="Operations navigation" onClick={() => setMenu(false)}>
-      {(['command', 'delivery'] as const).map((group) => {
+      {(['command', 'delivery', 'stakeholders'] as const).map((group) => {
         const items = visibleOpsLinks.filter((i) => i.group === group)
         if (items.length === 0) return null
+        const groupLabel =
+          group === 'command'
+            ? 'Command'
+            : group === 'delivery'
+              ? 'Delivery & Lab'
+              : 'Ecosystem'
         return (
           <div className="cmd-nav-group" key={group}>
-            {!compactIcons && (
-              <span className="cmd-nav-label">{group === 'command' ? 'Command' : 'Delivery & Lab'}</span>
-            )}
+            {!compactIcons && <span className="cmd-nav-label">{groupLabel}</span>}
             {items.map(({ key, icon: Icon, label }) => {
               const isCurrent =
                 key === 'overview'
@@ -171,7 +193,23 @@ function App() {
           </div>
         }
       >
-        {ops ? (
+        {portalPage ? (
+          <StakeholderPortal
+            online={online}
+            session={opsSession}
+            onNavigate={(targetHash) => {
+              location.hash = targetHash
+            }}
+          />
+        ) : verifyPage ? (
+          <PublicVerifier
+            online={online}
+            token={opsSession?.token}
+            onNavigate={(targetHash) => {
+              location.hash = targetHash
+            }}
+          />
+        ) : ops ? (
           <Operations
             online={online}
             section={opsSection ?? 'operations'}
@@ -236,10 +274,16 @@ function App() {
             Resili<span>Net</span>
           </a>
           {field ? (
-            <a href={disaster ? '#operations' : '#command'} className="back">
-              <ArrowLeft />
-              Command center
-            </a>
+            <div className="top-right">
+              <a href="#portal" className="field-link">
+                <Users />
+                Stakeholders
+              </a>
+              <a href={disaster ? '#operations' : '#command'} className="back">
+                <ArrowLeft />
+                Command center
+              </a>
+            </div>
           ) : (
             <>
               {disaster ? (
@@ -249,7 +293,11 @@ function App() {
                   </span>
                   {opsSession && (
                     <span className="badge teal">
-                      {opsSession.role === 'coordinator' ? 'Coordinator' : 'Responder'}
+                      {opsSession.role === 'coordinator'
+                        ? 'Coordinator'
+                        : opsSession.role === 'administrator'
+                          ? 'Administrator'
+                          : 'Volunteer'}
                     </span>
                   )}
                 </div>
@@ -262,6 +310,10 @@ function App() {
                     Reload updated UI
                   </Button>
                 )}
+                <a className="field-link" href="#portal">
+                  <Users />
+                  Portal
+                </a>
                 <a className="field-link" href="#citizen">
                   <Smartphone />
                   Citizen SOS

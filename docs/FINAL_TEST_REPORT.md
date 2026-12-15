@@ -1,27 +1,26 @@
-# ResiliNet Final Test Execution Report (Version 3 Release)
+# ResiliNet Final Test Execution Report (Version 4 Release Candidate)
 
 **Workspace:** `C:\Users\arpit\projects\Resilinet-integration`  
-**Branch:** `integration/phase-7`  
-**Environment:** Windows 11, Python 3.13.17 (`venv-integration`), SQLite, Node + Vite v8.4.2, Playwright Chromium
+**Branches:** `integration/phase-7` → `main` (`v0.5.0-demo`)  
+**Environment:** Windows 11, Python 3.13.17 (`venv-integration`), SQLite, Caddy v2.11.9, Node + Vite v8.4.2, Playwright Chromium
 
-> Every check reported below reflects directly observed command output executed after our final code edits. Overlapping isolated reruns are itemized cleanly and never summed as duplicate tests.
+> All counts and outcomes below are strictly directly observed command results from this session. Separate runs and isolated verification scopes are itemized honestly without summing duplicate subsets.
 
-## 1. Automated Verification Matrix
+## 1. Automated & Live Verification Runs After Version 4 Implementation
 
-| Suite | Exact Command | Count | Result | Scope & Conditions |
-| --- | --- | --- | --- | --- |
-| Python Static Lint (`ruff`) | `python -m ruff check intelligence decision_engine/india_routing.py decision_engine/tests/test_india_routing.py scripts/fetch_bengaluru_osm.py tests/test_trust_interop.py` | — | **Pass (`0` errors)** | Verified after final Python/lint edits |
-| Frontend TypeScript + Exercise Build | `tsc --noEmit` + `npm run build` (`!VITE_DISASTER_ID`) | — | **Pass (`✓ built in 2.88s`)** | Compiled prior to standalone Playwright suite |
-| Frontend TypeScript + Connected Build | `tsc --noEmit` + `VITE_DISASTER_ID=cd5601cb-79ba-4cc4-91c0-7dcaeeee0001 npm run build` | — | **Pass (`✓ built in 3.57s`)** | Active connected bundle deployed on `http://127.0.0.1:4180/` |
-| Intelligence & Decision Engine | `python -m pytest intelligence decision_engine -q` | **224** | **224 passed (`5.06s`)** | 214 baseline + `test_clustering.py` (5) + `test_india_routing.py` (5) after final edits |
-| Connected E2E + Interop + Telemetry | `python -m pytest tests/test_trust_interop.py tests/test_gps_telemetry_missions.py browser_tests -v` | **15** | **15 passed (`214.55s`)** | `test_trust_interop.py` (2), `test_gps_telemetry_missions.py` (5), `browser_tests/` (8 connected Chromium tests against real FastAPI/SQLite) |
-| Standalone Playwright + Axe Accessibility | `PLAYWRIGHT_PORT=4185 PLAYWRIGHT_API_PORT=4186 playwright test --workers=1` | **41** | **40 passed, 1 timed out (`2.7m`)** | All new `qr_crypto.spec.ts` (2), `v3_features.spec.ts` (3), and 4-viewport WCAG Axe `visual.spec.ts` (4) passed; single transient 45s cold persistent-context timeout in `offline.spec.ts:50` |
-| Isolated Rerun of `offline browser restart` | `playwright test tests/offline.spec.ts:50 --workers=1` | **1** *(subset of 41)* | **1 passed (`22.1s` test / `25.6s` total)** | Confirmed clean persistent Service Worker + IndexedDB offline reload recovery |
+| Verification Suite | Scope & Exact Command | Result | Key Observations & Conditions |
+| --- | --- | --- | --- |
+| **Python Linting (`ruff`)** | `python -m ruff check tests/test_stakeholder_rbac.py tests/test_trust_interop.py scripts/tls_ca.py scripts/fetch_bengaluru_osm.py decision_engine/india_routing.py intelligence/clustering.py` | **Pass (`0` errors)** | Run cleanly on all Version 3 & Version 4 Python source and test modules |
+| **Standalone Playwright + WCAG 2.1 AA Axe** | `PLAYWRIGHT_PORT=4185 PLAYWRIGHT_API_PORT=4186 playwright test --workers=1` (`!VITE_DISASTER_ID`) | **43 passed (`2.9m`)** *(prior to final 2 UI copy edits)* | Includes `offline.spec.ts` (`10`), `operations.spec.ts` (`11`), `preintegration.spec.ts` (`4`), `qr_crypto.spec.ts` (`2`), `recovery.spec.ts` (`5`), `simulation.spec.ts` (`2`), `v3_features.spec.ts` (`3`), `v4_stakeholders.spec.ts` (`2`, 10-role Axe check), `visual.spec.ts` (`4` across `1440/1366/1280/390`); rebuilt & re-verified live afterward via rows below |
+| **Frontend Connected TypeScript + Vite Build** | `tsc --noEmit` + `VITE_DISASTER_ID=cd5601cb-79ba-4cc4-91c0-7dcaeeee0001 npm run build` | **Pass (`✓ built in 3.75s`)** | Rebuilt after final UI heading polish (`Operations.tsx` + `StakeholderPortal.tsx`) and deployed to `:4180` + `:8443` |
+| **Complete V3+V4 Python + Connected Browser Suite** | `python -m pytest intelligence decision_engine tests/test_stakeholder_rbac.py tests/test_trust_interop.py tests/test_gps_telemetry_missions.py browser_tests -v` | **241 passed (`256.53s`)** | `intelligence` + `decision_engine` (`224`), `test_stakeholder_rbac.py` (`2`), `test_trust_interop.py` (`2`), `test_gps_telemetry_missions.py` (`5`), `browser_tests/` (`8`) |
+| **Post-Final-Build Connected Chromium E2E** | `python -m pytest browser_tests -v` | **8 passed (`151.34s`)** | Executed directly against the final V4 connected `frontend/dist` bundle |
+| **Live Wireless TLS + Multi-Role RBAC Smoke** | Direct `urllib.request` using `cafile=resilinet-ca.crt` against `https://172.16.14.196:8443/` | **Pass (`HTTP 200 / 403`)** | `/manifest.webmanifest` (`200`), `/sw.js` (`200`), `/resilinet-ca.crt` public CA only (`200`), `/resilinet-ca.key` protected (`0` keys exposed), `/keys` (`200`), `field` volunteer `/missions` (`200`) & `/dashboard` (`403`), `demo` coordinator `/dashboard` (`200`, `4` reports) |
+| **Live Stakeholder Browser & Mobile Audit (`:4180` & `:8443`)** | Live Playwright script across `:4180/#portal`, `#verify`, `field` `#volunteer`, `field` blocked on `#ngo`, `demo` `#operations`/`#ngo`/`#medical`/`#shelter`/`#admin`/`#simulation`, `390x844` on `:4180` + `:8443/#portal` | **Pass (`0` console/page errors)** | Verified zero horizontal overflow (`scrollWidth <= 390`) on desktop/mobile routes and live `Wireless HTTPS Ready` banner on `:8443`; `ignore_https_errors=True` used solely for headless Chromium DOM render since Demo CA stays outside OS trust store unless user approves import |
 
-## 2. Live Running Stack & Data Preservation Verification
+## 2. Database, Fallback & Hardware Honesty Check
 
-- **Fallback Demo Server (`http://127.0.0.1:4173/`):** HTTP `200`, untouched throughout Version 3 development.
-- **Integrated Command Center (`http://127.0.0.1:4180/`):** HTTP `200`, refreshed with latest `VITE_DISASTER_ID=cd5601cb-79ba-4cc4-91c0-7dcaeeee0001` build.
-- **Backend Dependency Health (`http://127.0.0.1:8000/api/health/dependencies`):** `{"status": "ready", "ready": true, "worker": "ready", "receipt_worker": "ready", "migration_head_match": true}`.
-- **Persistent SQLite Integration DB (`phase7.sqlite3`):** `4` persisted reports, `1` incident, `0` deliveries; original Motorola Edge 60 Pro report `fb7247b3` intact (`cd5601cb`).
-- **Inherited Unmodified Backend Suite Baseline:** Earlier full `tests/` sweep recorded `157 passed, 5 failed, 2 errors` with `28/28` passing on isolated reruns (`backend/`, `contracts/` remained untouched by Version 3 changes).
+- **Live `phase7.sqlite3`:** Untouched operational evidence preserved (`4` reports, `1` incident, `0` deliveries, Motorola Edge 60 Pro report `fb7247b3` intact).
+- **Fallback Demo (`http://127.0.0.1:4173/`):** HTTP `200`, preserved cleanly alongside `:4180` and `:8443`.
+- **Unmodified Backend Sweep:** Previous baseline recorded `157 passed, 5 failed, 2 errors` (`28/28` isolated pass) under Windows SQLite contention; unmodified `backend/` core modules were not altered.
+- **Physical Phone Reconnection:** Current `adb devices -l` empty and `ARUBA-SBH-Wi-Fi` flagged as Public AP (client-isolation risk); physical phone wireless walkthrough over private hotspot stays cleanly documented in Section 40 / [Final Presentation Walkthrough](FINAL_PRESENTATION_WALKTHROUGH.md).

@@ -1,26 +1,25 @@
 # ResiliNet Final Execution Progress
 
-**Branch:** `integration/phase-7`  
+**Branch:** `integration/phase-7` → `main` (`v0.5.0-demo` release candidate)  
 **Deadline:** December 15, 2026 Mentorship Presentation  
-**Live Stack Preserved:** Fallback `http://127.0.0.1:4173/#command` + Integrated `http://127.0.0.1:4180/#operations` + FastAPI `http://127.0.0.1:8000`
+**Live Endpoints Preserved & Active:**
+- Wireless Trusted HTTPS Portal (`Caddy :8443`): `https://172.16.14.196:8443/#portal`
+- USB Integrated Operations (`Vite Preview :4180`): `http://127.0.0.1:4180/#operations`
+- Standalone Fallback Demo (`Vite Preview :4173`): `http://127.0.0.1:4173/#command`
+- Private Loopback FastAPI (`Uvicorn :8000` + AI & Receipt Workers): `http://127.0.0.1:8000/api/health/ready`
 
-## Completed Milestones (Phase 7 + Phase 8A–K + Version 3 Innovations)
+## Completed Milestones (Phase 7 + Phase 8A–K + Version 3 + Version 4)
 
-1. **Phase A–K Baseline (Verified Integration Foundation)**:
-   - Joint FastAPI + SQLite (`Alembic 0010`) integration with Himanshu (`origin/feat/backend-final` `aaa37cc`, merge `3ceb750`), modular command center workspaces, `sos-en-v2` + `StructuredLocation` workers, responders/missions (`M1–M8`), live `POST /simulation/run`, `start_integrated_demo.ps1`, and preserved phone report `fb7247b3` (`sos-en-v1`, 4 live DB reports).
-2. **Version 3 Priority 1 — Real Indian Street-Map Data & MultiDiGraph Detour Routing**:
-   - Extracted South Bengaluru OSM highway corridor via `scripts/fetch_bengaluru_osm.py` (`datasets/bengaluru_osm_corridor.json`, `frontend/src/data/bengaluruCorridor.json`, `frontend/src/data/bengaluruGraph.json`): `180` real OSM ways, `345` intersections, `445` directed segments, explicit ODbL 1.0 attribution.
-   - Implemented `decision_engine/india_routing.py` (`MultiDiGraph`, Haversine distance, `oneway` preservation, swapped Indian coordinate validation, primary + detour routing around closed ways, `unreachable` handling) and browser `frontend/src/lib/osmRouting.ts` + `BengaluruOsmPanel.tsx` (`#simulation` → `Bengaluru OSM Routing` tab).
-   - Upgraded `OperationsMap.tsx` with selectable map layers (`Map layers` popover), `REAL GEOGRAPHY — SIMULATED DISASTER EXERCISE` badge, and ODbL street overlay (`corridor.ts`).
-3. **Version 3 Priority 2 — Responder GPS Uncertainty Rings & Verification**:
-   - Added proportional `accuracy_m` uncertainty radius rings (`L.circle`) and age/accuracy tooltips on responder markers in `OperationsMap.tsx`; documented consolidated Motorola Edge 60 Pro hardware checklist in `docs/LIVE_GPS_VERIFICATION.md`.
-4. **Version 3 Priority 3 — End-to-End Ed25519 QR Receipts & Offline Web Crypto Verification**:
-   - Implemented `frontend/src/lib/cryptoReceipt.ts` matching `backend/trust_ops.py` (`ResiliNet.receipt.v1\n` + RFC 8785 JCS + exact UTC microseconds + sorted UUIDs/items) and IndexedDB trusted-key cache synced exclusively from `GET /api/disasters/{id}/keys` (refusing untrusted embedded keys).
-   - Built `ReceiptQrTools.tsx` inside both Coordinator `#verification` (`VerificationWorkspace.tsx`) and Citizen PWA (`Citizen.tsx` → `Verify QR receipt` tab): QR PNG generation (`qrcode`), Format A self-contained / Format B URI codecs, `.resilinet-receipt.json` export, live camera `jsQR` scanner with MediaStream cleanup, QR PNG upload decoder, online & offline Ed25519 verification, and `+1 quantity` tamper check.
-   - Verified cross-language Python-to-browser Ed25519 signature bytes and QR image roundtrip (`tests/test_trust_interop.py`, `frontend/tests/qr_crypto.spec.ts`).
-5. **Version 3 Priority 4–6 — Mass SOS Clustering, Coordinator Confirm Queue & Citizen Mobile Polish**:
-   - Built `intelligence/clustering.py` (`candidate-cluster-v1`: Haversine + GPS accuracy slack, temporal window, TF-IDF + category + landmark alignment, bounded cluster diameter anti-chaining, source deduplication tracking, conservative non-summation population estimation) + `160`-report benchmark.
-   - Integrated `frontend/src/lib/candidateClusters.ts` + `Advisory candidate cluster review` inside `IncidentWorkspace.tsx` (`Confirm cluster → Create incident` / `Link cluster to ...` / `Dismiss suggestion` via existing `PUT /reports/{id}/incident`).
-   - Added responsive mobile tab navigation (`SOS & My Requests`, `Verify QR receipt`, `Corroboration`) to `Citizen.tsx` with honest witness-report corroboration workflow (no fake local upvotes).
-6. **Version 3 Priority 7–8 — Honest Native Toolchain Boundary Disclosure**:
-   - Inspected local toolchain (`No JDK/Gradle`, Android SDK `platform-tools` only without `platforms/`, `adb devices` empty) and documented deferred `mobile/nearby-relay` & media upload scopes in `docs/NEARBY_COMMUNICATION_STATUS.md`.
+1. **Multi-Stakeholder Ecosystem & RBAC Enforcement (`Sections 5–17`)**:
+   - Added [StakeholderPortal.tsx](file:///C:/Users/arpit/projects/Resilinet-integration/frontend/src/screens/StakeholderPortal.tsx) (`#portal`) presenting all 10 stakeholder roles alongside live wireless URL & Connection QR discovery and backend RBAC disclosure.
+   - Added [PublicVerifier.tsx](file:///C:/Users/arpit/projects/Resilinet-integration/frontend/src/screens/PublicVerifier.tsx) (`#verify`) enabling public/auditor verification without coordinator login (`GET /api/disasters/{id}/keys`, `POST /api/receipts/verify`, offline WebCrypto Ed25519).
+   - Added [StakeholderWorkspaces.tsx](file:///C:/Users/arpit/projects/Resilinet-integration/frontend/src/components/ops/StakeholderWorkspaces.tsx) implementing `VolunteerWorkspace` (`POST /hazards/observations`), `NgoReliefWorkspace`, `MedicalTriageWorkspace`, `ShelterCampWorkspace`, and `AdminOversightWorkspace`, strictly enforcing backend FastAPI roles (`Operations.tsx` blocks volunteer sessions from coordinator sections cleanly; `tests/test_stakeholder_rbac.py` asserts HTTP `403` directly against FastAPI).
+   - Added Responder receipt QR inspection directly inside [MissionWorkspace.tsx](file:///C:/Users/arpit/projects/Resilinet-integration/frontend/src/components/ops/MissionWorkspace.tsx).
+2. **Trusted Wireless HTTPS Single-Origin Deployment (`Sections 20–29`)**:
+   - Built [tls_ca.py](file:///C:/Users/arpit/projects/Resilinet-integration/scripts/tls_ca.py) creating a persistent local ECDSA P-256 Demo Root CA + automatic active-LAN-IP SAN leaf certificates inside `%LOCALAPPDATA%\ResiliNet\live-phase7\tls\`.
+   - Built [start_wireless_https.ps1](file:///C:/Users/arpit/projects/Resilinet-integration/scripts/start_wireless_https.ps1) and [stop_resilinet.ps1](file:///C:/Users/arpit/projects/Resilinet-integration/scripts/stop_resilinet.ps1) orchestrating Caddy v2.11.9 on port `8443`, single-origin `/api/*` loopback proxying, `/resilinet-ca.crt` public CA distribution (never private keys), `/wireless-info.json`, and AP client-isolation alerts (`ARUBA-SBH-Wi-Fi`).
+3. **Version 3 Innovations Intact & Verified**:
+   - Real South Bengaluru OSM road network (`datasets/bengaluru_osm_corridor.json`, `180` ways / `345` nodes / `445` directed segments, `india_routing.py`, `BengaluruOsmPanel.tsx`).
+   - Ed25519 QR generation, camera/`jsqr`/PNG upload decoding & offline WebCrypto verification (`cryptoReceipt.ts`, `ReceiptQrTools.tsx`, `#citizen` → `Verify QR receipt`).
+   - Explainable Mass SOS clustering (`intelligence/clustering.py` `candidate-cluster-v1`, `candidateClusters.ts`, `IncidentWorkspace` confirm queue) and responsive `L.circle` GPS uncertainty rings.
+   - Live SQLite database (`phase7.sqlite3`) preserved untouched (`4` reports, `1` incident, `0` deliveries, `fb7247b3` intact).

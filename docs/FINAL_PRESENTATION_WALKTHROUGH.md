@@ -1,42 +1,46 @@
-# ResiliNet Presentation Walkthrough (3-Minute & 7-Minute Scripts)
+# ResiliNet Final Demonstration & Operating Walkthrough
 
-## Ground Rules During Live Demo
-- Always state clearly that the exercise uses fictional flood drill data (`Synthetic flood drill · cd5601cb`) combined with real OpenStreetMap street geometry (`© OpenStreetMap contributors, ODbL`).
-- Keep physical phone report `fb7247b3` intact during coordinator walkthroughs.
+## 1. Exact Commands & Live Access URLs
 
----
+- **Start full stack (Backend + Workers + USB `:4180` + Wireless HTTPS `:8443`):**
+  ```powershell
+  .\scripts\start_wireless_https.ps1
+  ```
+- **Safe shutdown (preserves `phase7.sqlite3` & `:4173` fallback):**
+  ```powershell
+  .\scripts\stop_resilinet.ps1
+  ```
+- **Copy Coordinator password (`demo`) safely to Windows clipboard:**
+  ```powershell
+  .\scripts\copy_demo_password.ps1
+  ```
+- **Primary URLs (Active Session Verified IP `172.16.14.196`):**
+  - Wireless Stakeholder & Connection QR Hub: `https://172.16.14.196:8443/#portal`
+  - Wireless Citizen Offline PWA: `https://172.16.14.196:8443/#citizen`
+  - Wireless Community Volunteer / Responder: `https://172.16.14.196:8443/#volunteer` · `https://172.16.14.196:8443/#missions`
+  - Wireless Public Verifier: `https://172.16.14.196:8443/#verify`
+  - Desktop Coordinator Dashboard (Localhost): `http://127.0.0.1:4180/#operations` (or `https://172.16.14.196:8443/#operations`)
+  - Preserved Standalone Fixture Fallback: `http://127.0.0.1:4173/#command`
 
-## Quick 3-Minute Flow (Core Thesis + Live Prototype + V3 Innovations)
-
-1. **Offline Citizen PWA & Mobile Verification (`http://127.0.0.1:4180/#citizen`)**:
-   - Point out the 3 mobile tabs (`SOS & My Requests`, `Verify QR receipt`, `Corroboration`) and honest non-mesh / non-upvote disclosures.
-   - Show an offline-capable report (or `fb7247b3` on the synced coordinator dashboard), highlighting client UUIDv4 preservation and IndexedDB durability.
-2. **Command Center & Real Indian Geography (`http://127.0.0.1:4180/#operations`)**:
-   - Show **`AI: ready · Queue: idle · Signer: ready`**, the WGS84 map badge (`REAL GEOGRAPHY — BENGALURU OSM (ODbL)`), **Map layers** toggle (Bengaluru OSM streets, hazards, responder GPS + accuracy radius circles, silent-zone beacons), and **Reed Crossing** silent-zone alert.
-3. **Real South Bengaluru OSM Detour (`#simulation` → `Bengaluru OSM Routing`)**:
-   - Switch to **`Simulation lab`** → **`Bengaluru OSM Routing`**. Show real OSM corridor route `1208.8 m` along `Kenchenahalli Main Road` / `Janankshi Layout` / `80 Feet Road`.
-   - Click **`Simulate blocking Residential road connector (way 172671171)`** and highlight the recalculated `1330.6 m` detour via `2nd Cross Road` and `Pattanagere`, with `REAL GEOGRAPHY — SIMULATED DISASTER EXERCISE` clearly disclosed.
-4. **Live AI Intelligence & Mass SOS Clustering (`#intelligence` / `#incidents`)**:
-   - Run **Live SOS intelligence tester** (`sos-en-v2` + `StructuredLocation`) to prove subgroup separation and explicit water exhaustion handling.
-   - Explain `candidate-cluster-v1` (bounded diameter anti-chaining, never summing population estimates across redundant witness reports, human confirm-first clustering).
-
----
-
-## Detailed 7-Minute Walkthrough
-
-1. **Offline Resilience & Phone Evidence**: Walk through Citizen PWA IndexedDB queueing, Service Worker shell reload (`41` Playwright specs verified), and idempotent replay (`POST /api/sync/events`).
-2. **Privacy-Safe Incident Triage & Clustering (`#incidents`)**: Inspect `fb7247b3` sanitized preview (`Urgency 90%`, `Confidence 50%`), **Advisory candidate cluster review**, and **`Load operational detail`** separation of unverified device GPS vs reported incident landmarks.
-3. **Silent-Zone Detection (`#silent-zones`)**: Point to **`Reed Crossing · High-risk silent zone`** (`0` reports, high hazard `0.95`, connectivity `0.01`): *Missing reports establish neither safety nor confirmed casualties.*
-4. **Fairness Comparison Under Scarcity (`#simulation`)**: Compare **FCFS vs Priority** across the 12 Python-verified presets AND click **`Run live Python simulation`** (`POST /simulation/run`, `persisted: false`) for real-time recalculation.
-5. **Cryptographic Ed25519 QR Verification (`#verification` & `#citizen`)**:
-   - Explain **Format A (Self-contained Ed25519 + RFC 8785 JCS)** vs **Format B Reference URI**, plus `.resilinet-receipt.json` export.
-   - Show how citizen/coordinator verifiers import a signed QR PNG or JSON offline, verify signature math against cached `/api/disasters/{id}/keys` public keys (`Offline Ed25519 signature VALID`), and immediately reject a `+1` tampered quantity — while clearly separating cryptographic record integrity from independent physical handover proof.
+> **Wi-Fi Tip:** Currently the laptop's IP `172.16.14.196` is on shared Wi-Fi (`ARUBA-SBH-Wi-Fi`). Shared Wi-Fi networks often enable peer client isolation. For wireless phone presentation, turn on **Mobile Hotspot** on your phone or laptop, connect both devices to it, and re-run `.\scripts\start_wireless_https.ps1` — the script automatically updates TLS SANs and prints the fresh hotspot HTTPS link and Connection QR on `#portal`.
 
 ---
 
-## Consolidated Physical Motorola Edge 60 Pro Checklist (When USB Connected)
+## 2. Three-Minute Executive Presentation
 
-Follow `docs/LIVE_GPS_VERIFICATION.md` (`adb devices` → `adb reverse tcp:4180 tcp:4180`):
-1. Confirm `fb7247b3` intact on `#citizen` (`My requests`).
-2. Test responder live location start/stop (`#missions` / `#responder`) and confirm marker + GPS `±m` accuracy ring on coordinator `#operations`.
-3. Scan/upload a signed receipt QR offline inside Citizen PWA **`Verify QR receipt`** tab.
+1. **Multi-Stakeholder Portal (`#portal`)**: Open `#portal`, show all **10 roles** mapped transparently to **backend-enforced FastAPI RBAC** (`Guest/Citizen`, `Public Verifier`, `Volunteer`, `Coordinator`), plus live Wireless HTTPS Connection QR (`Connection URL only`).
+2. **Offline Citizen PWA & Wireless/USB Evidence (`#citizen` & `fb7247b3`)**: Highlight IndexedDB + client UUIDv4 persistence across Airplane Mode (`#citizen`), Citizen mobile tabs (`SOS`, `Verify QR receipt`, `Corroboration`), and preserved real phone submission `fb7247b3` on coordinator `#incidents`.
+3. **Real South Bengaluru OSM Detour Routing (`#simulation` → `Bengaluru OSM Routing`)**: Show real ODbL streets (`180` ways / `345` intersections), baseline `1208.8 m` path via `Kenchenahalli Main Road` & `Janankshi Layout`, toggle `Simulate blocking Residential road connector (way 172671171)`, and watch recalculated detour (`1330.6 m` via `2nd Cross Road` / `Pattanagere`).
+4. **Live AI (`sos-en-v2`), Silent Zone (`Reed Crossing`), & Ed25519 QR (`#intelligence` / `#verify`)**: Run **Live SOS intelligence** to prove subgroup non-confusion (`6` trapped vs `2` elderly) and explicit water shortage; open `#verify` to demonstrate Ed25519 QR offline signature verification + `+1` tampering rejection.
+
+---
+
+## 3. Seven-Minute Interconnected Stakeholder Walkthrough
+
+1. **Citizen Offline SOS (`#citizen`)**: Capture device GPS (optional — manual area works too), save offline fictional SOS to IndexedDB, reconnect to sync cleanly (`POST /api/sync`).
+2. **Volunteer Condition Observation (`#volunteer`, login `field`)**: Show `field` volunteer workspace restricted strictly by RBAC (try `#ngo` -> immediate backend-aligned RBAC notice), then submit persistent road/waterlogging observation (`POST /hazards/observations`).
+3. **Coordinator Triage & Clustering (`#incidents`, login `demo`)**: Inspect sanitized report previews, confirm provisional group suggestions under **Advisory candidate cluster review**, and view **AI explanation provenance**.
+4. **Silent-Zone Detection (`#silent-zones`)**: Point to **`Reed Crossing`** (`0` reports, high hazard `0.95`, `0.01` connectivity) — welfare check outreach recommended.
+5. **NGO / Medical / Shelter / Logistics Coordination (`#ngo`, `#medical`, `#shelter`, `#logistics`)**: Review stock conservation (`Available`, `Reserved`, `In transit`, `Delivered`), compare FCFS vs Priority fairness in `#simulation`, and reserve relief supply safely (`demo`).
+6. **Responder GPS, Custody & Signed Delivery QR (`#missions` → `#verification`)**: Enable consented foreground telemetry (`L.circle` uncertainty ring on map), record delivery, inspect Ed25519 signed QR receipt.
+7. **Independent Audit Verification & Admin (`#verify` & `#admin`)**: Open `#verify` unauthenticated, import/scan signed receipt or QR PNG offline against cached `/keys`, show `Offline Ed25519 signature VALID`, click `Test tampered quantity (+1)` → rejected cleanly! Note clearly that digital receipts prove statement integrity, while physical handover still needs independent audit.
