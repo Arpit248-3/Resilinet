@@ -20,7 +20,7 @@ import {
 import { type Operations, demo } from '@/api/client'
 import { clock, code, go, pct, words } from '@/lib/utils'
 import { Priority, SiteDetail } from '@/components/Details'
-import { RegionMap } from '@/components/RegionMap'
+import { RegionMap, type GpsCapture } from '@/components/RegionMap'
 import { Button } from '@/components/ui/button'
 
 type Alert = { icon: LucideIcon; color: string; title: string; copy: string; action: () => void }
@@ -116,22 +116,32 @@ export function Command({
   ops,
   available,
   pending,
+  gpsPoints = [],
 }: {
   ops: Operations
   available: number
   pending: number | string
+  gpsPoints?: GpsCapture[]
 }) {
   const [selected, open] = useState('')
   const [query, search] = useState('')
+  const [onlyCritical, setOnlyCritical] = useState(false)
+  const [villageFilter, setVillageFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [expanded, setExpanded] = useState(false)
   const warnings = alerts(ops, open)
   const critical = ops.active.filter((r) => r.emergency)
-  const rows = ops.active.filter((r) =>
-    [r.village.name, r.text, r.id, r.detail?.sos.analysis.needs.join(' ')]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
+  const rows = ops.active.filter(
+    (r) =>
+      (!onlyCritical || r.emergency) &&
+      (!villageFilter || r.village_id === villageFilter) &&
+      (!statusFilter || r.status === statusFilter) &&
+      [r.village.name, r.text, r.id, r.detail?.sos.analysis.needs.join(' ')]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
   )
+  const totalDemand = ops.demands.reduce((sum, d) => sum + d.quantity, 0)
   const metrics = [
     {
       text: 'Active incidents',
@@ -154,19 +164,41 @@ export function Command({
       tone: 'purple',
       link: '#intelligence/' + (ops.potential_silent_zones[0]?.village_id ?? ''),
     },
-    { text: 'Available units', value: available, icon: Boxes, tone: 'blue', link: '#logistics' },
+    {
+      text: 'Available units',
+      value: available,
+      icon: Boxes,
+      tone: 'blue',
+      link: '#logistics',
+      note: totalDemand ? totalDemand + ' demanded' : undefined,
+    },
     {
       text: 'Pending sync',
       value: pending,
       icon: CloudUpload,
       tone: 'amber',
       link: demo ? '#citizen/queue' : '',
+      note: demo ? 'Local test server' : undefined,
     },
   ]
   return (
     <div className="stack command">
+      <div className="status-strip">
+        <span>
+          <i className={demo ? 'amber' : 'teal'} />
+          {demo
+            ? `Synthetic flood-v1 (${clock(ops.as_of)} UTC) · Responder telemetry & live sync pending backend`
+            : `Connected to configured API snapshot (${clock(ops.as_of)} UTC)`}
+        </span>
+        {totalDemand > 0 && (
+          <span className="muted">
+            Inventory: {ops.inventory.map((i) => i.on_hand - i.reserved + ' ' + words(i.sku).toLowerCase()).join(' · ')} vs{' '}
+            {totalDemand} units requested
+          </span>
+        )}
+      </div>
       <div className="metrics panel">
-        {metrics.map(({ text, value, icon: Icon, tone, link }) => (
+        {metrics.map(({ text, value, icon: Icon, tone, link, note }) => (
           <a
             key={text}
             href={link || undefined}
@@ -183,12 +215,13 @@ export function Command({
             <div>
               <span>{text}</span>
               <strong className={tone === 'red' || tone === 'purple' ? tone : ''}>{value}</strong>
+              {note && <small>{note}</small>}
             </div>
           </a>
         ))}
       </div>
       <div className="split">
-        <RegionMap ops={ops} onSelect={open} />
+        <RegionMap ops={ops} selectedId={selected} gpsPoints={gpsPoints} onSelect={open} />
         <section className="panel alerts">
           <div className="panel-head">
             <h2>
@@ -229,16 +262,52 @@ export function Command({
               <ListOrdered />
               Prioritized incidents
             </h2>
-            <label className="search">
-              <Search />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => search(e.target.value)}
-                placeholder="Search"
-                aria-label="Find incident"
-              />
-            </label>
+            <div className="flex gap-2 items-center flex-wrap">
+              {demo && (
+                <Button
+                  size="sm"
+                  variant={onlyCritical ? 'default' : 'outline'}
+                  aria-pressed={onlyCritical}
+                  onClick={() => setOnlyCritical(!onlyCritical)}
+                >
+                  {onlyCritical ? 'Showing critical' : 'Critical (' + critical.length + ')'}
+                </Button>
+              )}
+              <select
+                className="compact-select"
+                aria-label="Filter by village"
+                value={villageFilter}
+                onChange={(e) => setVillageFilter(e.target.value)}
+              >
+                <option value="">All villages</option>
+                {ops.villages.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="compact-select"
+                aria-label="Filter by status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                <option value="received">Received</option>
+                <option value="triaged">Triaged</option>
+                <option value="resolved">Resolved</option>
+              </select>
+              <label className="search">
+                <Search />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                  placeholder="Search"
+                  aria-label="Find incident"
+                />
+              </label>
+            </div>
           </div>
           <div className="table-wrap">
             <table>
@@ -279,9 +348,17 @@ export function Command({
           </div>
           {!rows.length && (
             <div className="pad">
-              {query ? (
-                <Button variant="ghost" onClick={() => search('')}>
-                  No matches · Clear search
+              {query || onlyCritical || villageFilter || statusFilter ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    search('')
+                    setOnlyCritical(false)
+                    setVillageFilter('')
+                    setStatusFilter('')
+                  }}
+                >
+                  No matches · Clear search &amp; filters
                 </Button>
               ) : (
                 'No active reports in this snapshot.'

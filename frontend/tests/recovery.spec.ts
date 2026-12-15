@@ -107,7 +107,8 @@ test('authenticated API mode pauses on 401 and only resumes for the original sco
     return route.fulfill({json:{acks:events.map((event:Event)=>({event_id:event.event_id,
       status:'committed',committed_at:'2026-12-14T09:00:00Z',error:null}))}})
   })
-  await page.goto('http://127.0.0.1:4174/#citizen')
+  const apiPort=Number(process.env.PLAYWRIGHT_API_PORT||Number(process.env.PLAYWRIGHT_PORT||4173)+1)
+  await page.goto(`http://127.0.0.1:${apiPort}/#citizen`)
   await page.getByRole('checkbox').check()
   await auth('first')
   await save(page,'Only the intended account can send')

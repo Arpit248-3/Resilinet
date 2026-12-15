@@ -23,7 +23,7 @@ def terms(text: str) -> list[str]:
 
 
 def features(words: list[str]) -> list[str]:
-    return words + [a + " " + b for a, b in zip(words, words[1:])]
+    return words + [a + " " + b for a, b in zip(words, words[1:], strict=False)]
 
 
 def vector(words: list[str], idf: dict[str, float]) -> dict[str, float]:

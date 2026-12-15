@@ -1,12 +1,15 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
-for (const width of [1440, 1280, 390]) {
+for (const width of [1440, 1366, 1280, 390]) {
   test('responsive screens, console and accessibility checks at ' + width, async ({ page }) => {
     test.setTimeout(100_000)
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+    await page.setViewportSize({
+      width,
+      height: width === 390 ? 844 : width === 1366 ? 768 : 900,
+    })
     for (const [key, heading] of Object.entries({
       command: 'Command center',
       citizen: 'Report an emergency',

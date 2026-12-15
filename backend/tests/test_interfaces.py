@@ -14,8 +14,16 @@ from jsonschema import ValidationError
 from backend.tests.doubles import DecisionEngineStub, IntelligenceStub
 from datasets.seed import CONTRACTS
 from decision_engine.interfaces import (
-    Allocation, DecisionEngine, Demand, PriorityInput, Road, Route, RouteRequest,
-    SilentZone, Stock, VillageSnapshot,
+    Allocation,
+    DecisionEngine,
+    Demand,
+    PriorityInput,
+    Road,
+    Route,
+    RouteRequest,
+    SilentZone,
+    Stock,
+    VillageSnapshot,
 )
 from intelligence.interfaces import EvidenceSignal, Intelligence, SosInput
 
@@ -134,7 +142,7 @@ def test_detour_and_disconnection(flood, operations, check_schema):
         if not road.blocked:
             graph.add_edge(road.source_node_id, road.destination_node_id, road=road)
     path = nx.shortest_path(graph, request.from_node_id, request.to_node_id)
-    edges = [graph[a][b]["road"] for a, b in zip(path, path[1:])]
+    edges = [graph[a][b]["road"] for a, b in zip(path, path[1:], strict=False)]
     assert [str(r.id) for r in edges] == expected["road_ids"]
     assert sum(r.distance_m for r in edges) == expected["distance_m"] == 2500
     engine = DecisionEngineStub(route=Route(

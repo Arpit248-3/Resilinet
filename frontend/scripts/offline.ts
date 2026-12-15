@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
 
@@ -10,7 +10,8 @@ export function offlineShell(): Plugin {
     apply: 'build',
     writeBundle(options, bundle) {
       const dir=options.dir!
-      const files=['index.html','mark.svg','manifest.webmanifest',
+      const extra=['assets/icon-192.png','assets/icon-512.png'].filter(file=>existsSync(join(dir,file)))
+      const files=['index.html','mark.svg','manifest.webmanifest',...extra,
         ...Object.keys(bundle).filter(name=>/^assets\/.+\.(js|css|woff2)$/.test(name)).sort()]
       const worker=readFileSync('scripts/worker.js','utf8')
       const hash=createHash('sha256').update(worker)

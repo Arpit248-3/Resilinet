@@ -64,10 +64,11 @@ test('receipt checks bind statement bytes, issuer and key status', async () => {
   expect(await verifyStatement(d, { ...k, revoked_at: d.observed_at })).toBe(false)
 })
 
-test('local map, keyboard details, layers, search and investigation', async ({ page }) => {
+test('local map, keyboard details, layers, search and investigation', async ({ page, baseURL }) => {
   const external: string[] = []
+  const origin = (baseURL ?? 'http://127.0.0.1:4173').replace(/\/$/, '') + '/'
   page.on('request', (r) => {
-    if (/^https?:/.test(r.url()) && !r.url().startsWith('http://127.0.0.1:4173/')) external.push(r.url())
+    if (/^https?:/.test(r.url()) && !r.url().startsWith(origin)) external.push(r.url())
   })
   await page.goto('/')
   const willow = page.getByRole('button', { name: 'Inspect Willow Bend' })
@@ -205,7 +206,8 @@ test('API mode refuses malformed snapshots, handles failures and empty data, nev
 }) => {
   const route = '**/service/api/v1/incident/snapshot'
   await page.route(route, (r) => r.fulfill({ status: 503 }))
-  await page.goto('http://127.0.0.1:4174')
+  const apiPort = Number(process.env.PLAYWRIGHT_API_PORT || Number(process.env.PLAYWRIGHT_PORT || 4173) + 1)
+  await page.goto(`http://127.0.0.1:${apiPort}`)
   await expect(page.getByRole('alert')).toContainText('HTTP 503', { timeout: 30000 })
   await expect(page.getByText('Synthetic demo')).toHaveCount(0)
   await page.route(route, (r) => r.fulfill({ json: { ...baseline, villages: [] } }))

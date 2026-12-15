@@ -49,7 +49,8 @@ test('shared mixed fixture maps out-of-order acknowledgements by id only',()=>{
 
 test('offline browser restart',async({},info)=>{
   const profile=info.outputPath('p')
-  const url='http://127.0.0.1:4173/#citizen'
+  const port=Number(process.env.PLAYWRIGHT_PORT||4173)
+  const url=`http://127.0.0.1:${port}/#citizen`
   let context=await chromium.launchPersistentContext(profile,{headless:true})
   try{
     let page=await context.newPage()
@@ -221,4 +222,57 @@ test('a timeout retains the event and overlapping tabs do not double-send',async
   await expect(summary(page)).toContainText('Received by server')
   expect(calls).toEqual([calls[0],calls[0]])
   expect((await entries(page))[0].attempts).toBe(2)
+})
+
+test('multiple offline SOS reports keep unique UUIDs across offline reload and cache all routes',async({page,context})=>{
+  await page.goto(citizen)
+  await expect(page.getByText('Ready offline')).toBeVisible()
+  await context.setOffline(true)
+  await report(page,'First offline message')
+  await report(page,'Second offline message')
+  await report(page,'Third offline message')
+  const saved=await entries(page)
+  expect(saved).toHaveLength(3)
+  const ids=saved.map(r=>r.event_id)
+  expect(new Set(ids).size).toBe(3)
+  await page.reload()
+  await expect(page.getByText('Ready offline')).toBeVisible()
+  await expect(summary(page)).toHaveCount(3)
+  expect((await entries(page)).map(r=>r.event_id)).toEqual(ids)
+  for(const [slug,heading] of [['command','Command center'],['intelligence','Intelligence center'],['logistics','Resources & logistics'],['verification','Relief verification'],['citizen','Report an emergency']]){
+    await page.goto('/#'+slug)
+    await expect(page.getByRole('heading',{level:1})).toHaveText(heading)
+  }
+  await context.setOffline(false)
+  await expect(page.getByText(/3 received/)).toBeVisible()
+  expect((await entries(page)).map(r=>r.event_id)).toEqual(ids)
+})
+
+test('consented offline GPS capture persists across reload and plots on WGS84 geographic map',async({page,context,baseURL})=>{
+  const external:string[]=[]
+  const origin=(baseURL??'http://127.0.0.1:4173').replace(/\/$/,'')+'/'
+  page.on('request',r=>{
+    if(/^https?:/.test(r.url())&&!r.url().startsWith(origin))external.push(r.url())
+  })
+  await context.grantPermissions(['geolocation'])
+  await context.setGeolocation({latitude:12.9125,longitude:77.5231,accuracy:18})
+  await openOffline(page)
+  await page.getByRole('button',{name:'Capture device GPS'}).click()
+  await expect(page.getByText(/12\.91250° N, 77\.52310° E/)).toBeVisible()
+  await report(page,'Offline GPS test at north bank')
+  await page.reload()
+  await expect(page.getByText('Ready offline')).toBeVisible()
+  await summary(page).click()
+  await expect(page.getByText(/Device GPS · 12\.91250° N, 77\.52310° E/)).toBeVisible()
+  const saved=await entries(page)
+  expect(saved).toHaveLength(1)
+  expect(saved[0].gps?.accuracy_m).toBe(18)
+  expect(ReportEvent.safeParse(saved[0].event).success).toBe(true)
+
+  // Verify geographic map renders citizen GPS pin without external tile calls while offline
+  await page.goto('/#command')
+  await page.getByRole('button',{name:'Switch to WGS84 geographic view'}).click()
+  await expect(page.getByText(/WGS84 geographic plot · Fictional routes/)).toBeVisible()
+  await expect(page.getByText(/Citizen GPS \(1\)/)).toBeVisible()
+  expect(external).toEqual([])
 })

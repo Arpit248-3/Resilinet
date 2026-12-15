@@ -77,3 +77,22 @@ def quantity_before_or_after(left: str, right: str, *, people: bool) -> Quantity
     if raw_unit:
         unit = _UNITS.get(raw_unit, raw_unit.removesuffix("s"))
     return Quantity(count, unit)
+
+
+_SUBSET_SUBJECT_LEFT = re.compile(
+    rf"\b(?P<n>{_NUM})\s+(?:people|persons?|residents?|villagers?|patients?|elderly|seniors?|children|kids)\s+"
+    r"(?:also\s+)?(?:require[sd]?|need(?:s|ed|ing)?|await(?:ing|s)?|in\s+need\s+of)\s+"
+    r"(?:urgent\s+|immediate\s+)?$"
+)
+
+
+def subset_people_quantity(left: str) -> Quantity:
+    """Extract headcount from '<N> person(s) requires/needs ...' prefixes for subset needs."""
+    match = _SUBSET_SUBJECT_LEFT.search(left)
+    if not match:
+        return Quantity()
+    prefix = left[:match.start()]
+    count = _number(match["n"])
+    if count is None or _APPROX.search(prefix) or _RANGE.search(prefix) or re.search(r"[\d./+-]$", prefix):
+        return Quantity(ambiguous=True)
+    return Quantity(count, "people")

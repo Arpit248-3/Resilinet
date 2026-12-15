@@ -1,3 +1,4 @@
+import { disaster, exerciseMode, eventSecret, sendGuest, RequestError } from './api/operational'
 import Dexie, { liveQuery, type Table } from 'dexie'
 import { useEffect, useState } from 'react'
 import { type Event, ReportEvent } from './api/contracts'
@@ -5,16 +6,24 @@ import { apiBase, demo } from './api/client'
 import { exercise, sameScope, sendBatch, SyncError, timeoutMs, type Ack, type Failure, type Scope, type Session } from './api/sync'
 import field from './fixtures/field.json'
 
-export const directory = field.villages
+export const directory = exerciseMode?field.villages.slice(0,3):field.villages
 type State='queued'|'sending'|'acknowledged'|'needs_review'
+export type DeviceGps = {
+  latitude: number
+  longitude: number
+  accuracy_m: number
+  captured_at: string
+}
 export type Entry = Scope & {
   event_id:string; event:Event; queued_at:string; state:State
   attempts:number; committed_at:string|null; error_code:string|null
   last_attempt_at:string|null; next_attempt_at:string|null
   claim:string|null; receipt:Ack['status']|null; local_only:boolean; single:boolean
+  gps?:DeviceGps|null
+  submission?:{capability_token:string,event_id:string,schema_version:1,text:string,captured_at:string,location:object}
 }
 
-const db = new Dexie(demo?'resilinet-flood-demo':'resilinet-citizen-'+apiBase)
+const db = new Dexie(disaster?'resilinet-operation-'+disaster:demo?'resilinet-flood-demo':'resilinet-citizen-'+apiBase)
 const schema={outbox:'event_id, [actor_id+incident_id]'}
 db.version(1).stores(schema)
 db.version(2).stores(schema).upgrade(tx=>tx.table('outbox').toCollection().modify({
@@ -25,14 +34,23 @@ function partition(scope:Scope){
   return table.where('[actor_id+incident_id]').equals([scope.actor_id,scope.incident_id])
 }
 
-export async function enqueue(text:string,village_id:string,scope:Scope=exercise) {
+export async function enqueue(text:string,village_id:string,scope:Scope=exercise,gps:DeviceGps|null=null) {
   if(!directory.some(v=>v.id===village_id)||!text.trim())throw Error('Invalid request')
   const event = ReportEvent.parse({event_id:crypto.randomUUID(),schema_version:1,kind:'report.created',
     observed_at:new Date().toISOString(),payload:{text,village_id,locale:'en-IN'}})
+  const landmark=directory.find(v=>v.id===village_id)?.name
+  const submissionLocation={
+    source:gps?'gps':'manual',
+    ...(gps?{latitude:gps.latitude,longitude:gps.longitude,accuracy_m:gps.accuracy_m,captured_at:gps.captured_at}:{}),
+    ...(landmark?{landmark}:{}),
+  }
   await table.add({
     event_id:event.event_id,actor_id:scope.actor_id,incident_id:scope.incident_id,event,
     queued_at:event.observed_at,state:'queued',attempts:0,committed_at:null,error_code:null,
     last_attempt_at:null,next_attempt_at:null,claim:null,receipt:null,local_only:false,single:false,
+    gps,
+    ...(disaster?{submission:{event_id:event.event_id,schema_version:1 as const,text,captured_at:event.observed_at,
+      capability_token:eventSecret(),location:submissionLocation}}:{}),
   })
   return event.event_id
 }
@@ -91,7 +109,8 @@ async function claim(scope:Scope,locked:boolean,action:'resume'|'retry'|'recover
     const ready=rows.filter(r=>!r.local_only&&r.state==='queued'&&(action==='retry'||dueAt(r)<=now))
       .sort((a,b)=>a.queued_at.localeCompare(b.queued_at)||a.event_id.localeCompare(b.event_id))
     const firstSingle=ready.findIndex(r=>r.single)
-    const batch=ready.slice(0,firstSingle===0?1:firstSingle<0?50:Math.min(50,firstSingle))
+    const limit=disaster?2:50
+    const batch=ready.slice(0,firstSingle===0?1:firstSingle<0?limit:Math.min(limit,firstSingle))
     if(!batch.length)return []
     const claim=crypto.randomUUID()
     for(const row of batch){
@@ -126,17 +145,20 @@ export async function synchronize(scope:Scope,session:Session|null,action:'resum
     const canSend=session&&sameScope(scope,session)&&navigator.onLine
     const rows=await claim(scope,locked,canSend?action:'recover')
     if(!rows.length||!session)return 'idle'
-    let result:Map<string,Ack>|Failure
+    let result:Map<string,Ack>|Failure=new Map()
+    let perItem:Partial<Entry>[]|undefined
     try{
-      result=await sendBatch(session,rows.map(r=>r.event))
+      if(disaster)perItem=await sendGuest(rows,backoff)
+      else result=await sendBatch(session,rows.map(r=>r.event))
     }catch(error){
-      result=error instanceof SyncError?error.code:'network'
+      result=error instanceof SyncError?error.code:error instanceof RequestError&&[413,422].includes(error.status)?'invalid_batch':
+        error instanceof RequestError?'unavailable':'network'
     }
     await db.transaction('rw',table,async()=>{
-      for(const row of rows){
+      for(const [i,row] of rows.entries()){
         const current=await table.get(row.event_id)
         if(current?.state!=='sending'||current.claim!==row.claim) continue
-        await table.update(row.event_id,{claim:null,...outcome(row,result,rows.length)})
+        await table.update(row.event_id,{claim:null,...(perItem?.[i]??outcome(row,result,rows.length))})
       }
     })
     return typeof result==='string'?result:'received'

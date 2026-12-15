@@ -1,0 +1,26 @@
+# ResiliNet · Phase 7 End-to-End Acceptance Matrix
+
+**Evaluation Standard:** Prerecorded fixtures, mocked HTTP routes, and standalone unit tests are **NOT** counted as end-to-end live integration passes. Chromium Playwright against live FastAPI + SQLite is reported separately from physical Android handset testing.
+
+## 1. Phase 7N Mandatory 12 Acceptance Criteria
+
+| # | Requirement | Status | Verification Evidence & Scope |
+| --- | --- | --- | --- |
+| 1 | New SOS submitted to actual backend | **PASS** *(Chromium live HTTP + Physical Android `:4180`)* | Real Chromium Citizen PWA -> `/api/sync` (`browser_tests/test_acceptance.py`, `test_phase7_e2e.py`). **Physical Motorola Edge 60 Pro (`4180` via ADB reverse):** report `fb7247b3-14ab-424c-9be0-427a2f71f0a2` created offline with GPS consent (`±12m`, `Willow Bend`) and automatically synchronized to FastAPI (`attempts: 6`, `receipt: committed`). (Port `4173` exercise-server evidence remains separate.) |
+| 2 | Actual persistent database record exists | **PASS** *(Chromium + Physical Android)* | SQLite `0008` `reports` (`3 -> 4`), `sos_events` (`3 -> 4`, `status: ready`), and `jobs` (`6 -> 7`, `completed`) verified for `fb7247b3` with redacted non-null `latitude`, `longitude`, `accuracy_m: 12.0`, and unchanged `original_json`. |
+| 3 | Duplicate event does not create duplicate report | **PASS** | Identical capability-authenticated replay returns `duplicate` with `count(reports) == 1`, `count(jobs) == 1` (`tests/test_sync.py` 19/19 passed, `test_acceptance.py`, `test_sync_browser.py`). `fb7247b3` guest secret hash recorded (`1` row in `guest_capabilities`). |
+| 4 | Conflicting event is rejected | **PASS** *(incl. Live `:4180` phone UUID)* | Altered payload against live `fb7247b3` on `http://127.0.0.1:4180/api/sync` returned `status: conflict` (`error_code: conflict`), leaving `reports == 4` and canonical `fingerprint` unchanged; `tests/test_sync.py` & `test_acceptance.py` also pass. |
+| 5 | Backend restart preserves committed report | **PASS** *(incl. Live `:4180` phone UUID)* | Controlled `uvicorn` + worker stop (`502 Bad Gateway` verified while offline) and restart against same WAL DB preserved `fb7247b3` (`reports: 4`), overrides (`88%`), custody counts, and `/api/dashboard` visibility (`test_phase7_e2e.py`, `test_acceptance.py`, live `:4180`). |
+| 6 | Actual AI analyzes arbitrary new text | **PASS** *(incl. Live Android prose)* | Live `ArpitIntelligenceAdapter` worker completed job `f9b6f1ba` for `fb7247b3` (`categories: [flood, medical, rescue, road_hazard, water]`, `needs: [rescue, medical, water]`, `urgency: 0.9`, `confidence: 0.4986`, `emergency_review: true`, `priority: null` pending `zone_context`); multi-number prose triggered honest `contradictions: [people]` review flag. |
+| 7 | Coordinator receives the new report | **PASS** *(incl. Live Android report)* | Live `GET /api/dashboard` reflects `counts.reports: 4`, `pending_jobs: 0`, and `fb7247b3` (`processing: completed`, `urgency_score: 0.9`, `confidence_score: 0.4986`) under `#operations` -> `Report evidence (4)`. |
+| 8 | Changed priority inputs produce fresh results | **PASS** | Coordinator priority confirmation (`88%`, `90%`) and `Reassess zones` recalculate live state (`test_phase7_e2e.py`, `test_acceptance.py`). |
+| 9 | Current inventory produces actual allocation recommendations | **PASS** | `POST /allocations/propose` + `GET /allocation-snapshot` return live `Phase3Engine` recommendations + unmet escalations (`test_acceptance.py`, live `:4180`). |
+| 10 | Reservation operations preserve stock | **PASS** | `Approve plan` leaves `reserved == 0`; `Reserve and assign` reserves `40`; concurrent stale approval returns `HTTP 409` (`test_acceptance.py`). |
+| 11 | Road changes trigger actual routing | **PASS** | Flooding changes route `200 m -> 500 m -> no feasible route`; hazard clear restores feasible route (`test_acceptance.py`, `test_phase7_e2e.py`). |
+| 12 | Actual backend failure is displayed honestly | **PASS** | Browser offline state displays `Network offline` (Citizen) and `Offline · Last known only` (Operations) without fixture fallback (`test_phase7_e2e.py`). |
+
+## 2. Cryptographic & Physical Device Distinction
+- **Tampering & Trust (`6aa16da` + `e8e9a03`):** Validated `tests/test_deliveries_trust.py` (`8/8` passing, including single-byte signature bit-flip, forged issuer, and timestamp tampering) and browser `/api/receipts/verify` tampering rejection (`test_acceptance.py`). Signature verification proves server attestation integrity, never independent physical handoff.
+- **Physical Android Port `4173` vs Port `4180`:**
+  - *Earlier Port `4173` Exercise Ledger (Volatile):* Motorola Edge 60 Pro reports (`b3f875f0`, `657dae7c`, `8b3f95d7`) remain preserved separately against the in-memory exercise server and are NOT proof of FastAPI persistence.
+  - *Live Port `4180` FastAPI + SQLite (Physical Handset Verified):* Offline report `fb7247b3-14ab-424c-9be0-427a2f71f0a2` from the physical Motorola Edge 60 Pro auto-synced over ADB reverse `tcp:4180`, persisted durably in SQLite `reports`/`sos_events`/`report_intelligence`/`report_analyses`, survived controlled `uvicorn` + worker restarts, and resisted altered-payload replay (`conflict`). Precise GPS coordinates and device hardware serials are redacted.

@@ -10,7 +10,7 @@
   position: relative;
   isolation: isolate;
   background: #192c3b;
-  min-height: clamp(315px, 24vw, 430px);
+  min-height: clamp(295px, 24vw, 395px);
   flex: 1;
 }
 .leaf-map.leaflet-container {
@@ -37,6 +37,9 @@
   border: 2px solid white;
   box-shadow: 0 4px 10px #04091580;
 }
+.pin.selected {
+  box-shadow: 0 0 0 4px #43dfc6, 0 6px 14px #040915aa;
+}
 .pin.red {
   background: #e83a4e;
   outline: 6px solid #ff5f6c45;
@@ -55,6 +58,34 @@
 }
 .pin.blue {
   background: #2878c6;
+}
+.pin.gps {
+  background: #0d9488;
+  border-color: #99f6e4;
+}
+.gps-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #2dd4bf;
+  border: 2px solid #99f6e4;
+}
+.graticule-label {
+  pointer-events: none;
+}
+.graticule-label span {
+  font-size: 10px;
+  color: #7c97b3;
+  background: #0f1c2db3;
+  padding: 1px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.leaf-map .leaflet-control-scale-line {
+  background: #0f1c2dcc;
+  border-color: #6b87a3;
+  color: #d7e3f3;
+  font-size: 10.5px;
 }
 .pin svg.lucide {
   color: white;
@@ -152,6 +183,10 @@
 .line.teal {
   border-top-style: solid;
 }
+.line.blue {
+  border-top-color: var(--blue);
+  border-top-style: dashed;
+}
 .full.map-panel {
   height: calc(100% - 60px);
   border: none;
@@ -170,12 +205,13 @@
 }
 @media (max-width: 700px) {
   .map-panel .panel-head {
-    gap: 4px;
+    gap: 6px 8px;
     flex-wrap: wrap;
     padding-inline: 12px;
   }
   .map-panel .panel-head small {
-    font-size: 10px;
+    font-size: 10.5px;
+    margin-right: 4px;
   }
   .map-panel .panel-head .btn {
     width: 29px;

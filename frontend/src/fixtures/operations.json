@@ -501,6 +501,53 @@
         "method": "sos-en-v1",
         "limitations": "English rules only. A reported claim is unverified. Urgency is a heuristic."
       },
+      "classifier": {
+        "labels": [
+          "rescue"
+        ],
+        "margins": [
+          {
+            "label": "rescue",
+            "score": 1.5897253816488721
+          },
+          {
+            "label": "medical",
+            "score": -2.4545302132568945
+          },
+          {
+            "label": "water",
+            "score": -2.4421848881498684
+          },
+          {
+            "label": "food",
+            "score": -4.099931770128176
+          },
+          {
+            "label": "shelter",
+            "score": -3.2682316947122882
+          },
+          {
+            "label": "flood",
+            "score": -0.25316234629499235
+          },
+          {
+            "label": "road_hazard",
+            "score": -3.753670748910586
+          },
+          {
+            "label": "connectivity_loss",
+            "score": -3.789860214151066
+          }
+        ],
+        "coverage": 0.8888888888888888,
+        "abstention": null,
+        "method": "synthetic-en-tfidf-v1",
+        "limitations": "Raw linear margins trained on synthetic English messages. Uncalibrated.",
+        "review_reasons": [
+          "High urgency cue requires human verification",
+          "Model and extraction categories differ"
+        ]
+      },
       "priority": {
         "village_id": "00000000-0000-4000-8000-000000000001",
         "source_ref": "phase3-synthetic",
@@ -726,6 +773,50 @@
         "method": "sos-en-v1",
         "limitations": "English rules only. A reported claim is unverified. Urgency is a heuristic."
       },
+      "classifier": {
+        "labels": [
+          "water"
+        ],
+        "margins": [
+          {
+            "label": "rescue",
+            "score": -3.2950830417792263
+          },
+          {
+            "label": "medical",
+            "score": -2.3174212206537823
+          },
+          {
+            "label": "water",
+            "score": 2.2077021486471904
+          },
+          {
+            "label": "food",
+            "score": -3.35441982059316
+          },
+          {
+            "label": "shelter",
+            "score": -2.765927593394701
+          },
+          {
+            "label": "flood",
+            "score": -1.000268206805762
+          },
+          {
+            "label": "road_hazard",
+            "score": -1.306613201029779
+          },
+          {
+            "label": "connectivity_loss",
+            "score": -3.335038158505337
+          }
+        ],
+        "coverage": 0.875,
+        "abstention": null,
+        "method": "synthetic-en-tfidf-v1",
+        "limitations": "Raw linear margins trained on synthetic English messages. Uncalibrated.",
+        "review_reasons": []
+      },
       "priority": {
         "village_id": "00000000-0000-4000-8000-000000000003",
         "source_ref": "phase3-synthetic",
@@ -891,6 +982,50 @@
         "method": "sos-en-v1",
         "limitations": "English rules only. A reported claim is unverified. Urgency is a heuristic."
       },
+      "classifier": {
+        "labels": [
+          "food"
+        ],
+        "margins": [
+          {
+            "label": "rescue",
+            "score": -2.231659713211715
+          },
+          {
+            "label": "medical",
+            "score": -1.2594864879360426
+          },
+          {
+            "label": "water",
+            "score": -3.4238700192095095
+          },
+          {
+            "label": "food",
+            "score": 1.177455358223964
+          },
+          {
+            "label": "shelter",
+            "score": -0.956325527769226
+          },
+          {
+            "label": "flood",
+            "score": -4.082662898454734
+          },
+          {
+            "label": "road_hazard",
+            "score": -3.6469354184240266
+          },
+          {
+            "label": "connectivity_loss",
+            "score": -3.2299726411019014
+          }
+        ],
+        "coverage": 0.7142857142857143,
+        "abstention": null,
+        "method": "synthetic-en-tfidf-v1",
+        "limitations": "Raw linear margins trained on synthetic English messages. Uncalibrated.",
+        "review_reasons": []
+      },
       "priority": {
         "village_id": "00000000-0000-4000-8000-000000000005",
         "source_ref": "phase3-synthetic",
@@ -1042,6 +1177,518 @@
       ],
       "verification_task": "Ask the coordinator for an immediate welfare check via an alternate contact channel.",
       "version": "reporting-gap-v1"
+    }
+  },
+  "zoneReviews": {
+    "00000000-0000-4000-8000-000000000001": {
+      "observation": {
+        "village_id": "00000000-0000-4000-8000-000000000001",
+        "population_estimate": 730,
+        "hazard_severity": 0.8,
+        "connectivity_estimate": 0.72,
+        "report_count": 1,
+        "observed_at": "2026-12-14T09:00:00Z",
+        "reference": null
+      },
+      "as_of": "2026-12-14T09:00:00Z",
+      "classification": "high_risk_connected",
+      "investigation_priority": "standard",
+      "outreach_candidate": false,
+      "reports_per_1000": 1.36986301369863,
+      "expected_reports": null,
+      "anomaly_score": null,
+      "freshness": "fresh",
+      "missing_information": [
+        "reference"
+      ],
+      "reasons": [
+        "Oldest operational observation is 0.00 hours old.",
+        "Hazard 0.8, estimated connectivity 0.72.",
+        "1 reports for 730 residents, 1.370 per 1,000.",
+        "No comparable reporting baseline. No anomaly score.",
+        "Investigation priority standard. Classification high_risk_connected.",
+        "Check whether received reports cover all affected areas."
+      ],
+      "verification_task": "Check whether received reports cover all affected areas.",
+      "version": "reporting-gap-v1"
+    },
+    "00000000-0000-4000-8000-000000000002": {
+      "observation": {
+        "village_id": "00000000-0000-4000-8000-000000000002",
+        "population_estimate": 450,
+        "hazard_severity": 0.95,
+        "connectivity_estimate": 0.05,
+        "report_count": 0,
+        "observed_at": "2026-12-14T09:00:00Z",
+        "reference": null
+      },
+      "as_of": "2026-12-14T09:00:00Z",
+      "classification": "high_risk_disconnected_silent_zone",
+      "investigation_priority": "urgent",
+      "outreach_candidate": true,
+      "reports_per_1000": 0.0,
+      "expected_reports": null,
+      "anomaly_score": null,
+      "freshness": "fresh",
+      "missing_information": [
+        "reference"
+      ],
+      "reasons": [
+        "Oldest operational observation is 0.00 hours old.",
+        "Hazard 0.95, estimated connectivity 0.05.",
+        "0 reports for 450 residents, 0.000 per 1,000.",
+        "No comparable reporting baseline. No anomaly score.",
+        "No reports received. Silence establishes neither safety nor casualties.",
+        "Investigation priority urgent. Classification high_risk_disconnected_silent_zone.",
+        "Ask the coordinator for an immediate welfare check via an alternate contact channel."
+      ],
+      "verification_task": "Ask the coordinator for an immediate welfare check via an alternate contact channel.",
+      "version": "reporting-gap-v1"
+    },
+    "00000000-0000-4000-8000-000000000003": {
+      "observation": {
+        "village_id": "00000000-0000-4000-8000-000000000003",
+        "population_estimate": 1100,
+        "hazard_severity": 0.65,
+        "connectivity_estimate": 0.82,
+        "report_count": 1,
+        "observed_at": "2026-12-14T09:00:00Z",
+        "reference": null
+      },
+      "as_of": "2026-12-14T09:00:00Z",
+      "classification": "monitor",
+      "investigation_priority": "routine",
+      "outreach_candidate": false,
+      "reports_per_1000": 0.9090909090909091,
+      "expected_reports": null,
+      "anomaly_score": null,
+      "freshness": "fresh",
+      "missing_information": [
+        "reference"
+      ],
+      "reasons": [
+        "Oldest operational observation is 0.00 hours old.",
+        "Hazard 0.65, estimated connectivity 0.82.",
+        "1 reports for 1100 residents, 0.909 per 1,000.",
+        "No comparable reporting baseline. No anomaly score.",
+        "Investigation priority routine. Classification monitor.",
+        "Check reporting coverage and reassess at the next incident update."
+      ],
+      "verification_task": "Check reporting coverage and reassess at the next incident update.",
+      "version": "reporting-gap-v1"
+    },
+    "00000000-0000-4000-8000-000000000004": {
+      "observation": {
+        "village_id": "00000000-0000-4000-8000-000000000004",
+        "population_estimate": 280,
+        "hazard_severity": 0.88,
+        "connectivity_estimate": 0.12,
+        "report_count": 0,
+        "observed_at": "2026-12-14T09:00:00Z",
+        "reference": null
+      },
+      "as_of": "2026-12-14T09:00:00Z",
+      "classification": "high_risk_disconnected_silent_zone",
+      "investigation_priority": "urgent",
+      "outreach_candidate": true,
+      "reports_per_1000": 0.0,
+      "expected_reports": null,
+      "anomaly_score": null,
+      "freshness": "fresh",
+      "missing_information": [
+        "reference"
+      ],
+      "reasons": [
+        "Oldest operational observation is 0.00 hours old.",
+        "Hazard 0.88, estimated connectivity 0.12.",
+        "0 reports for 280 residents, 0.000 per 1,000.",
+        "No comparable reporting baseline. No anomaly score.",
+        "No reports received. Silence establishes neither safety nor casualties.",
+        "Investigation priority urgent. Classification high_risk_disconnected_silent_zone.",
+        "Ask the coordinator for an immediate welfare check via an alternate contact channel."
+      ],
+      "verification_task": "Ask the coordinator for an immediate welfare check via an alternate contact channel.",
+      "version": "reporting-gap-v1"
+    },
+    "00000000-0000-4000-8000-000000000005": {
+      "observation": {
+        "village_id": "00000000-0000-4000-8000-000000000005",
+        "population_estimate": 620,
+        "hazard_severity": 0.25,
+        "connectivity_estimate": 0.75,
+        "report_count": 1,
+        "observed_at": "2026-12-14T09:00:00Z",
+        "reference": null
+      },
+      "as_of": "2026-12-14T09:00:00Z",
+      "classification": "monitor",
+      "investigation_priority": "routine",
+      "outreach_candidate": false,
+      "reports_per_1000": 1.6129032258064515,
+      "expected_reports": null,
+      "anomaly_score": null,
+      "freshness": "fresh",
+      "missing_information": [
+        "reference"
+      ],
+      "reasons": [
+        "Oldest operational observation is 0.00 hours old.",
+        "Hazard 0.25, estimated connectivity 0.75.",
+        "1 reports for 620 residents, 1.613 per 1,000.",
+        "No comparable reporting baseline. No anomaly score.",
+        "Investigation priority routine. Classification monitor.",
+        "Check reporting coverage and reassess at the next incident update."
+      ],
+      "verification_task": "Check reporting coverage and reassess at the next incident update.",
+      "version": "reporting-gap-v1"
+    }
+  },
+  "routeReviews": {
+    "00000000-0000-4000-8000-000000000001": {
+      "as_of": "2026-12-14T09:00:00Z",
+      "primary": {
+        "route": {
+          "status": "found",
+          "road_ids": [
+            "00000000-0000-4000-8000-000000000202",
+            "00000000-0000-4000-8000-000000000203"
+          ],
+          "distance_m": 2500,
+          "reasons": [
+            "Path 1 by distance weighted with 1 + 2 times hazard severity.",
+            "2500 m, simulated cost 3512.00. Excluded 2 road segments.",
+            "Synthetic snapshot only. Confirm current access and conditions before travel.",
+            "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+            "Road 00000000-0000-4000-8000-000000000203 condition age unknown."
+          ],
+          "as_of": "2026-12-14T09:00:00Z"
+        },
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000003",
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "weighted_cost": 3512.0,
+        "warnings": [
+          "Synthetic snapshot only. Confirm current access and conditions before travel.",
+          "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+          "Road 00000000-0000-4000-8000-000000000203 condition age unknown."
+        ]
+      },
+      "alternative": null,
+      "excluded": [
+        {
+          "road_id": "00000000-0000-4000-8000-000000000201",
+          "reason": "Reported closure"
+        },
+        {
+          "road_id": "00000000-0000-4000-8000-000000000205",
+          "reason": "Reported closure"
+        }
+      ]
+    },
+    "00000000-0000-4000-8000-000000000002": {
+      "as_of": "2026-12-14T09:00:00Z",
+      "primary": {
+        "route": {
+          "status": "found",
+          "road_ids": [
+            "00000000-0000-4000-8000-000000000202",
+            "00000000-0000-4000-8000-000000000203",
+            "00000000-0000-4000-8000-000000000204"
+          ],
+          "distance_m": 3200,
+          "reasons": [
+            "Path 1 by distance weighted with 1 + 2 times hazard severity.",
+            "3200 m, simulated cost 5192.00. Excluded 2 road segments.",
+            "Synthetic snapshot only. Confirm current access and conditions before travel.",
+            "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+            "Road 00000000-0000-4000-8000-000000000203 condition age unknown.",
+            "Road 00000000-0000-4000-8000-000000000204 condition age unknown."
+          ],
+          "as_of": "2026-12-14T09:00:00Z"
+        },
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000003",
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "weighted_cost": 5192.0,
+        "warnings": [
+          "Synthetic snapshot only. Confirm current access and conditions before travel.",
+          "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+          "Road 00000000-0000-4000-8000-000000000203 condition age unknown.",
+          "Road 00000000-0000-4000-8000-000000000204 condition age unknown."
+        ]
+      },
+      "alternative": null,
+      "excluded": [
+        {
+          "road_id": "00000000-0000-4000-8000-000000000201",
+          "reason": "Reported closure"
+        },
+        {
+          "road_id": "00000000-0000-4000-8000-000000000205",
+          "reason": "Reported closure"
+        }
+      ]
+    },
+    "00000000-0000-4000-8000-000000000003": {
+      "as_of": "2026-12-14T09:00:00Z",
+      "primary": {
+        "route": {
+          "status": "found",
+          "road_ids": [
+            "00000000-0000-4000-8000-000000000202"
+          ],
+          "distance_m": 1700,
+          "reasons": [
+            "Path 1 by distance weighted with 1 + 2 times hazard severity.",
+            "1700 m, simulated cost 2312.00. Excluded 2 road segments.",
+            "Synthetic snapshot only. Confirm current access and conditions before travel.",
+            "Road 00000000-0000-4000-8000-000000000202 condition age unknown."
+          ],
+          "as_of": "2026-12-14T09:00:00Z"
+        },
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000003"
+        ],
+        "weighted_cost": 2312.0,
+        "warnings": [
+          "Synthetic snapshot only. Confirm current access and conditions before travel.",
+          "Road 00000000-0000-4000-8000-000000000202 condition age unknown."
+        ]
+      },
+      "alternative": null,
+      "excluded": [
+        {
+          "road_id": "00000000-0000-4000-8000-000000000201",
+          "reason": "Reported closure"
+        },
+        {
+          "road_id": "00000000-0000-4000-8000-000000000205",
+          "reason": "Reported closure"
+        }
+      ]
+    },
+    "00000000-0000-4000-8000-000000000004": {
+      "as_of": "2026-12-14T09:00:00Z",
+      "primary": {
+        "route": {
+          "status": "found",
+          "road_ids": [
+            "00000000-0000-4000-8000-000000000202",
+            "00000000-0000-4000-8000-000000000206",
+            "00000000-0000-4000-8000-000000000207"
+          ],
+          "distance_m": 3900,
+          "reasons": [
+            "Path 1 by distance weighted with 1 + 2 times hazard severity.",
+            "3900 m, simulated cost 5622.00. Excluded 2 road segments.",
+            "Synthetic snapshot only. Confirm current access and conditions before travel.",
+            "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+            "Road 00000000-0000-4000-8000-000000000206 condition age unknown.",
+            "Road 00000000-0000-4000-8000-000000000207 condition age unknown."
+          ],
+          "as_of": "2026-12-14T09:00:00Z"
+        },
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000003",
+          "00000000-0000-4000-8000-000000000005",
+          "00000000-0000-4000-8000-000000000004"
+        ],
+        "weighted_cost": 5622.0,
+        "warnings": [
+          "Synthetic snapshot only. Confirm current access and conditions before travel.",
+          "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+          "Road 00000000-0000-4000-8000-000000000206 condition age unknown.",
+          "Road 00000000-0000-4000-8000-000000000207 condition age unknown."
+        ]
+      },
+      "alternative": null,
+      "excluded": [
+        {
+          "road_id": "00000000-0000-4000-8000-000000000201",
+          "reason": "Reported closure"
+        },
+        {
+          "road_id": "00000000-0000-4000-8000-000000000205",
+          "reason": "Reported closure"
+        }
+      ]
+    },
+    "00000000-0000-4000-8000-000000000005": {
+      "as_of": "2026-12-14T09:00:00Z",
+      "primary": {
+        "route": {
+          "status": "found",
+          "road_ids": [
+            "00000000-0000-4000-8000-000000000202",
+            "00000000-0000-4000-8000-000000000206"
+          ],
+          "distance_m": 3000,
+          "reasons": [
+            "Path 1 by distance weighted with 1 + 2 times hazard severity.",
+            "3000 m, simulated cost 4002.00. Excluded 2 road segments.",
+            "Synthetic snapshot only. Confirm current access and conditions before travel.",
+            "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+            "Road 00000000-0000-4000-8000-000000000206 condition age unknown."
+          ],
+          "as_of": "2026-12-14T09:00:00Z"
+        },
+        "node_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000003",
+          "00000000-0000-4000-8000-000000000005"
+        ],
+        "weighted_cost": 4002.0,
+        "warnings": [
+          "Synthetic snapshot only. Confirm current access and conditions before travel.",
+          "Road 00000000-0000-4000-8000-000000000202 condition age unknown.",
+          "Road 00000000-0000-4000-8000-000000000206 condition age unknown."
+        ]
+      },
+      "alternative": null,
+      "excluded": [
+        {
+          "road_id": "00000000-0000-4000-8000-000000000201",
+          "reason": "Reported closure"
+        },
+        {
+          "road_id": "00000000-0000-4000-8000-000000000205",
+          "reason": "Reported closure"
+        }
+      ]
+    }
+  },
+  "allocationSummary": {
+    "capacity": 100,
+    "unit_loads": {
+      "water_pack": 2,
+      "food_box": 1
+    },
+    "priority": {
+      "method": "priority",
+      "load_used": 46,
+      "capacity_left": 54,
+      "remaining_stock": [
+        {
+          "sku": "water_pack",
+          "available": 0
+        },
+        {
+          "sku": "food_box",
+          "available": 0
+        }
+      ],
+      "outcomes": [
+        {
+          "village_id": "00000000-0000-4000-8000-000000000001",
+          "sku": "water_pack",
+          "requested": 12,
+          "proposed": 12,
+          "unmet": 0,
+          "critical": true,
+          "reachable": true,
+          "reasons": [
+            "priority rank 1, wait 10 min, priority 0.730.",
+            "Proposed 12 of 12 outstanding water_pack. 0 unmet.",
+            "Critical request. Human review required.",
+            "Includes one unit from the initial critical coverage pass."
+          ]
+        },
+        {
+          "village_id": "00000000-0000-4000-8000-000000000003",
+          "sku": "water_pack",
+          "requested": 15,
+          "proposed": 6,
+          "unmet": 9,
+          "critical": false,
+          "reachable": true,
+          "reasons": [
+            "priority rank 2, wait 90 min, priority 0.475.",
+            "Proposed 6 of 15 outstanding water_pack. 9 unmet.",
+            "No unreserved units of this SKU remain."
+          ]
+        },
+        {
+          "village_id": "00000000-0000-4000-8000-000000000005",
+          "sku": "food_box",
+          "requested": 20,
+          "proposed": 10,
+          "unmet": 10,
+          "critical": false,
+          "reachable": true,
+          "reasons": [
+            "priority rank 3, wait 120 min, priority 0.417.",
+            "Proposed 10 of 20 outstanding food_box. 10 unmet.",
+            "No unreserved units of this SKU remain."
+          ]
+        }
+      ]
+    },
+    "fcfs": {
+      "method": "fcfs",
+      "load_used": 46,
+      "capacity_left": 54,
+      "remaining_stock": [
+        {
+          "sku": "water_pack",
+          "available": 0
+        },
+        {
+          "sku": "food_box",
+          "available": 0
+        }
+      ],
+      "outcomes": [
+        {
+          "village_id": "00000000-0000-4000-8000-000000000005",
+          "sku": "food_box",
+          "requested": 20,
+          "proposed": 10,
+          "unmet": 10,
+          "critical": false,
+          "reachable": true,
+          "reasons": [
+            "fcfs rank 1, wait 120 min, priority 0.417.",
+            "Proposed 10 of 20 outstanding food_box. 10 unmet.",
+            "No unreserved units of this SKU remain."
+          ]
+        },
+        {
+          "village_id": "00000000-0000-4000-8000-000000000003",
+          "sku": "water_pack",
+          "requested": 15,
+          "proposed": 15,
+          "unmet": 0,
+          "critical": false,
+          "reachable": true,
+          "reasons": [
+            "fcfs rank 2, wait 90 min, priority 0.475.",
+            "Proposed 15 of 15 outstanding water_pack. 0 unmet."
+          ]
+        },
+        {
+          "village_id": "00000000-0000-4000-8000-000000000001",
+          "sku": "water_pack",
+          "requested": 12,
+          "proposed": 3,
+          "unmet": 9,
+          "critical": true,
+          "reachable": true,
+          "reasons": [
+            "fcfs rank 3, wait 10 min, priority 0.730.",
+            "Proposed 3 of 12 outstanding water_pack. 9 unmet.",
+            "Critical request. Human review required.",
+            "No unreserved units of this SKU remain.",
+            "Escalate unmet critical demand to the coordinator."
+          ]
+        }
+      ]
     }
   },
   "demands": [
